@@ -1724,14 +1724,19 @@ body.editor-standalone #editorModal #closeEditorBtn {
 body.editor-standalone #editorModal #editorForm {
   flex: 1;
   min-height: 0;
+  max-height: none;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
 }
 
-body.editor-standalone #editorModal #editorForm > .field:first-of-type {
-  flex: 1;
-  min-height: 140px;
+body.editor-standalone #editorModal #editorForm > * {
+  flex-shrink: 0;
+}
+
+body.editor-standalone #editorModal #editorForm > .editor-note-field {
+  flex: 1 1 0%;
+  min-height: 180px;
   display: flex;
   flex-direction: column;
 }
@@ -1740,12 +1745,13 @@ body.editor-standalone #editorModal #editorMarkdown,
 body.editor-standalone #editorModal #editorPreview {
   flex: 1;
   min-height: 120px;
+  max-height: none;
   resize: none;
 }
 
 body.editor-standalone #editorModal .modal-footer {
   flex-shrink: 0;
-  margin-top: auto;
+  margin-top: 0;
 }
 
 #quitAppBtn:hover {

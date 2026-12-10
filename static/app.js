@@ -5198,6 +5198,30 @@ if (window.ResizeObserver && els.cardsContainer && !IS_STANDALONE_EDITOR) {
 
 /* --- Transfer Quick Thought to Brain --- */
 
+async function apiRequest(url, options = {}) {
+  const fetchOpts = { ...options };
+  if (fetchOpts.body && !(fetchOpts.body instanceof FormData)) {
+    fetchOpts.headers = {
+      "Content-Type": "application/json",
+      ...(fetchOpts.headers || {}),
+    };
+  }
+  const resp = await fetch(url, fetchOpts);
+  const text = await resp.text();
+  let data = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch (_) {
+      data = { error: text };
+    }
+  }
+  if (!resp.ok) {
+    throw new Error(data.error || data.message || `HTTP ${resp.status}`);
+  }
+  return data;
+}
+
 const transferState = {
   card: null,
   brains: [],
@@ -5273,8 +5297,32 @@ function renderTransferTargets() {
 function renderTransferTags() {
   if (!els.transferTagsList) return;
   els.transferTagsList.innerHTML = "";
-  const hasAny = transferState.tags.length > 0 || transferState.newTagNames.length > 0;
-  if (!hasAny) {
+  const rawQuery = (els.transferNewTagInput?.value || "").trim();
+  const query = rawQuery.toLowerCase();
+
+  const matchingTags = query
+    ? transferState.tags
+        .filter((tag) => (tag.name || "").toLowerCase().includes(query))
+        .sort((a, b) => {
+          const an = (a.name || "").toLowerCase();
+          const bn = (b.name || "").toLowerCase();
+          const aStarts = an.startsWith(query) ? 0 : 1;
+          const bStarts = bn.startsWith(query) ? 0 : 1;
+          if (aStarts !== bStarts) return aStarts - bStarts;
+          return an.localeCompare(bn);
+        })
+    : transferState.tags;
+
+  const matchingNewNames = query
+    ? transferState.newTagNames.filter((n) => n.toLowerCase().includes(query))
+    : transferState.newTagNames;
+
+  const hasExactMatch =
+    Boolean(query) &&
+    (transferState.tags.some((tg) => (tg.name || "").trim().toLowerCase() === query) ||
+      transferState.newTagNames.some((n) => n.trim().toLowerCase() === query));
+
+  if (!matchingTags.length && !matchingNewNames.length && !rawQuery) {
     const empty = document.createElement("span");
     empty.className = "transfer-search-empty";
     empty.textContent = t("transfer.noTags");
@@ -5282,7 +5330,7 @@ function renderTransferTags() {
     return;
   }
 
-  for (const tag of transferState.tags) {
+  for (const tag of matchingTags) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "transfer-tag-chip" + (transferState.selectedTagIds.has(tag.id) ? " selected" : "");
@@ -5298,7 +5346,7 @@ function renderTransferTags() {
     els.transferTagsList.appendChild(btn);
   }
 
-  for (const newName of transferState.newTagNames) {
+  for (const newName of matchingNewNames) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "transfer-tag-chip selected new-tag";
@@ -5308,6 +5356,17 @@ function renderTransferTags() {
       renderTransferTags();
     });
     els.transferTagsList.appendChild(btn);
+  }
+
+  if (rawQuery && !hasExactMatch) {
+    const createBtn = document.createElement("button");
+    createBtn.type = "button";
+    createBtn.className = "transfer-tag-chip new-tag";
+    createBtn.textContent = t("transfer.createTagChip", { name: rawQuery });
+    createBtn.addEventListener("click", () => {
+      addNewTransferTagFromInput();
+    });
+    els.transferTagsList.appendChild(createBtn);
   }
 }
 
@@ -5567,6 +5626,9 @@ if (els.transferAddTagBtn) {
   els.transferAddTagBtn.addEventListener("click", addNewTransferTagFromInput);
 }
 if (els.transferNewTagInput) {
+  els.transferNewTagInput.addEventListener("input", () => {
+    renderTransferTags();
+  });
   els.transferNewTagInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
@@ -5649,6 +5711,10 @@ if (els.transferForm) {
     if (relation !== 0 && !targetThoughtId) {
       setTransferStatus(t("transfer.errorNoTarget"), true);
       return;
+    }
+
+    if (els.transferNewTagInput && els.transferNewTagInput.value.trim()) {
+      addNewTransferTagFromInput();
     }
 
     transferState.submitting = true;
