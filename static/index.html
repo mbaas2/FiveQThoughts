@@ -40,6 +40,10 @@
         ↻ Aktualisieren
       </button>
 
+      <button id="trashBtn" class="btn btn-ghost trash-btn hidden" title="Papierkorb (verworfene Entwürfe, 24h Aufbewahrung)">
+        🗑️ <span id="trashBtnText">Papierkorb</span> <span id="trashCountBadge" class="trash-count-badge">0</span>
+      </button>
+
       <select id="langSelect" class="lang-select" title="Sprache wählen / Select language" aria-label="Language">
         <option value="de">🇩🇪 DE</option>
         <option value="en">🇬🇧 EN</option>
@@ -59,6 +63,63 @@
     </div>
   </header>
 
+  <section id="filterBar" class="filter-bar" aria-label="Suchen, Filtern und Blättern">
+    <div class="filter-controls">
+      <div class="search-input-wrap">
+        <span class="search-icon" aria-hidden="true">🔍</span>
+        <input
+          type="text"
+          id="searchInput"
+          class="filter-input search-input"
+          placeholder="Suchen (Titel & Vorschau)… (Ctrl+F)"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button type="button" id="searchClearBtn" class="input-clear-btn hidden" title="Suche leeren" aria-label="Suche leeren">✕</button>
+      </div>
+
+      <div class="date-filter-group">
+        <select id="datePresetSelect" class="filter-select" aria-label="Datumsfilter">
+          <option value="" id="datePresetAll">Alle Daten</option>
+          <option value="today" id="datePresetToday">Heute</option>
+          <option value="7d" id="datePreset7d">Letzte 7 Tage</option>
+          <option value="14d" id="datePreset14d">Letzte 14 Tage</option>
+          <option value="30d" id="datePreset30d">Letzte 30 Tage</option>
+          <option value="older30d" id="datePresetOlder30d">Älter als 30 Tage</option>
+        </select>
+
+        <div class="date-input-wrap">
+          <input
+            type="text"
+            id="dateFilterInput"
+            class="filter-input date-filter-input"
+            placeholder="z.B. < 2 Wochen, > 3 Tage, 6.12.2026"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button type="button" id="dateClearBtn" class="input-clear-btn hidden" title="Datumsfilter leeren" aria-label="Datumsfilter leeren">✕</button>
+        </div>
+
+        <span id="dateFilterBadge" class="date-filter-badge hidden"></span>
+      </div>
+
+      <button type="button" id="clearFiltersBtn" class="btn btn-ghost btn-sm hidden" title="Alle Filter zurücksetzen">
+        ✕ Filter zurücksetzen
+      </button>
+    </div>
+
+    <div id="pagerControls" class="pager-controls">
+      <span id="pagerRangeText" class="pager-range"></span>
+      <div class="pager-buttons">
+        <button type="button" id="pageFirstBtn" class="btn btn-ghost btn-sm pager-btn" title="Erste Seite" aria-label="Erste Seite">«</button>
+        <button type="button" id="pagePrevBtn" class="btn btn-ghost btn-sm pager-btn" title="Vorherige Seite (Alt+←)" aria-label="Vorherige Seite">‹</button>
+        <span id="pageIndicator" class="pager-indicator">1 / 1</span>
+        <button type="button" id="pageNextBtn" class="btn btn-ghost btn-sm pager-btn" title="Nächste Seite (Alt+→)" aria-label="Nächste Seite">›</button>
+        <button type="button" id="pageLastBtn" class="btn btn-ghost btn-sm pager-btn" title="Letzte Seite" aria-label="Letzte Seite">»</button>
+      </div>
+    </div>
+  </section>
+
   <main class="container">
     <div id="errorBanner" class="error-banner hidden"></div>
 
@@ -71,20 +132,80 @@
   <div id="editorModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editorModalTitle">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
-        <h2 id="editorModalTitle">Neuer Quick Thought</h2>
+        <div class="editor-header-title-wrap">
+          <h2 id="editorModalTitle">Neuer Quick Thought</h2>
+          <span id="editorAutosaveStatus" class="editor-autosave-status hidden"></span>
+          <button type="button" id="editorDiffToggleBtn" class="btn btn-ghost btn-sm editor-diff-toggle hidden" title="Änderungen im Vergleich zur Server-Version anzeigen">🔍 Diff</button>
+        </div>
         <button id="closeEditorBtn" class="btn-icon" aria-label="Schließen">✕</button>
       </div>
       <form id="editorForm" class="modal-body">
+        <div id="editorConflictBanner" class="editor-conflict-banner hidden">
+          <div id="editorConflictText" class="editor-conflict-text"></div>
+          <div class="editor-conflict-actions">
+            <button type="button" id="editorConflictDiffBtn" class="btn btn-secondary btn-sm">🔍 Unterschiede anzeigen</button>
+            <button type="button" id="editorConflictOverwriteBtn" class="btn btn-primary btn-sm">Lokale Version speichern</button>
+            <button type="button" id="editorConflictUseServerBtn" class="btn btn-secondary btn-sm">Server-Version laden</button>
+          </div>
+          <div id="editorConflictDiffWrap" class="diff-viewer hidden"></div>
+        </div>
+        <div id="editorInlineDiffWrap" class="diff-viewer editor-inline-diff hidden"></div>
         <div class="field">
           <div class="field-label-row">
             <label for="editorMarkdown" id="editorNoteLabel">Notiz (Markdown)</label>
             <span class="field-hint" id="editorNoteHint">Tipp: <code>⌘V</code> / <code>Ctrl+V</code> fügt Bilder direkt aus der Zwischenablage ein</span>
+          </div>
+          <div class="md-toolbar" id="mdToolbar" role="toolbar" aria-label="Markdown-Formatierung">
+            <div class="md-toolbar-group">
+              <button type="button" class="md-tb-btn" data-md-action="bold" title="Fett (Ctrl+B / ⌘B)"><strong>B</strong></button>
+              <button type="button" class="md-tb-btn" data-md-action="italic" title="Kursiv (Ctrl+I / ⌘I)"><em>I</em></button>
+              <button type="button" class="md-tb-btn" data-md-action="underline" title="Unterstrichen (Ctrl+U / ⌘U)"><u>U</u></button>
+              <button type="button" class="md-tb-btn" data-md-action="strike" title="Durchgestrichen (~~text~~)"><s>S</s></button>
+              <button type="button" class="md-tb-btn" data-md-action="highlight" title="Hervorheben (==text==)"><mark class="md-tb-mark">H</mark></button>
+              <button type="button" class="md-tb-btn" data-md-action="code" title="Inline-Code (`code`)"><code>`</code></button>
+            </div>
+            <span class="md-toolbar-sep" aria-hidden="true"></span>
+            <div class="md-toolbar-group">
+              <button type="button" class="md-tb-btn" data-md-action="heading" title="Überschrift (# / ## / ###)">H</button>
+              <button type="button" class="md-tb-btn" data-md-action="todo" title="To-do / Checkbox (- [ ] )">☑</button>
+              <button type="button" class="md-tb-btn" data-md-action="ul" title="Aufzählung (- )">•</button>
+              <button type="button" class="md-tb-btn" data-md-action="ol" title="Nummerierte Liste (1. )">1.</button>
+              <button type="button" class="md-tb-btn" data-md-action="quote" title="Zitat (> )">❝</button>
+              <button type="button" class="md-tb-btn" data-md-action="codeblock" title="Codeblock (```)">&lt;/&gt;</button>
+              <button type="button" class="md-tb-btn" data-md-action="table" title="Tabelle einfügen">▦</button>
+              <button type="button" class="md-tb-btn" data-md-action="link" title="Link ([Text](URL))">🔗</button>
+              <button type="button" class="md-tb-btn" data-md-action="hr" title="Trennlinie (***)">—</button>
+            </div>
+            <span class="md-toolbar-sep" aria-hidden="true"></span>
+            <div class="md-toolbar-group md-callout-picker">
+              <button type="button" class="md-tb-btn md-tb-btn-wide" id="mdCalloutMenuBtn" aria-haspopup="true" aria-expanded="false" title="Callout einfügen (> [!TYPE])">
+                <span>⚡ Callout</span><span class="md-tb-caret">▾</span>
+              </button>
+              <div class="md-callout-menu hidden" id="mdCalloutMenu" role="menu">
+                <button type="button" class="md-callout-opt" data-callout="NOTE" role="menuitem"><span class="md-co-dot co-note">ℹ</span> Note</button>
+                <button type="button" class="md-callout-opt" data-callout="TIP" role="menuitem"><span class="md-co-dot co-tip">💡</span> Tip</button>
+                <button type="button" class="md-callout-opt" data-callout="TODO" role="menuitem"><span class="md-co-dot co-todo">☑</span> Todo</button>
+                <button type="button" class="md-callout-opt" data-callout="INFO" role="menuitem"><span class="md-co-dot co-info">ℹ</span> Info</button>
+                <button type="button" class="md-callout-opt" data-callout="SUCCESS" role="menuitem"><span class="md-co-dot co-success">✓</span> Success</button>
+                <button type="button" class="md-callout-opt" data-callout="QUESTION" role="menuitem"><span class="md-co-dot co-question">?</span> Question</button>
+                <button type="button" class="md-callout-opt" data-callout="WARNING" role="menuitem"><span class="md-co-dot co-warning">⚠</span> Warning</button>
+                <button type="button" class="md-callout-opt" data-callout="FAILURE" role="menuitem"><span class="md-co-dot co-failure">✕</span> Failure</button>
+                <button type="button" class="md-callout-opt" data-callout="DANGER" role="menuitem"><span class="md-co-dot co-danger">⚡</span> Danger</button>
+                <button type="button" class="md-callout-opt" data-callout="BUG" role="menuitem"><span class="md-co-dot co-bug">🐞</span> Bug</button>
+                <button type="button" class="md-callout-opt" data-callout="EXAMPLE" role="menuitem"><span class="md-co-dot co-example">📑</span> Example</button>
+                <button type="button" class="md-callout-opt" data-callout="ABSTRACT" role="menuitem"><span class="md-co-dot co-abstract">📋</span> Abstract</button>
+                <button type="button" class="md-callout-opt" data-callout="QUOTE" role="menuitem"><span class="md-co-dot co-quote">❝</span> Quote</button>
+              </div>
+            </div>
+            <div class="md-toolbar-spacer"></div>
+            <button type="button" class="md-tb-btn md-tb-btn-wide" id="mdPreviewToggleBtn" aria-pressed="false" title="Markdown-Vorschau umschalten">👁 Vorschau</button>
           </div>
           <textarea
             id="editorMarkdown"
             rows="7"
             placeholder="Gedanke, Markdown-Notiz oder Text eingeben…"
           ></textarea>
+          <div id="editorPreview" class="note-content note-markdown editor-preview hidden"></div>
         </div>
 
         <div class="field">
@@ -125,6 +246,7 @@
               <button type="button" id="deleteEditorConfirmYesBtn" class="btn btn-danger btn-sm">Ja</button>
               <button type="button" id="deleteEditorConfirmNoBtn" class="btn btn-ghost btn-sm">Nein</button>
             </div>
+            <button type="button" id="discardDraftBtn" class="btn btn-ghost btn-sm hidden">🗑️ Entwurf verwerfen</button>
           </div>
           <div class="modal-footer-right">
             <button type="button" id="cancelEditorBtn" class="btn btn-ghost">Abbrechen</button>
@@ -177,8 +299,8 @@
         </div>
 
         <div class="field">
-          <label for="cardCountInput" id="settingsCountLabel">Anzahl angezeigter Karten</label>
-          <input type="number" id="cardCountInput" min="1" max="20" value="5" required />
+          <label for="cardCountInput" id="settingsCountLabel">Karten pro Seite</label>
+          <input type="number" id="cardCountInput" min="1" max="50" value="5" required />
         </div>
 
         <div class="field">
@@ -276,6 +398,28 @@
         </div>
         <div style="margin-top: 14px;">
           <button id="copySetupUrlBtn" type="button" class="btn btn-secondary btn-sm">Link kopieren</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Trash Modal (Deleted Drafts, 24h retention) -->
+  <div id="trashModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="trashTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h2 id="trashTitle">🗑️ Papierkorb</h2>
+        <button id="closeTrashBtn" class="btn-icon" aria-label="Schließen">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="trashHint" class="trash-hint">Verworfene Entwürfe werden nach 24 Stunden automatisch endgültig gelöscht.</p>
+        <div id="trashList" class="trash-list"></div>
+        <div class="modal-footer modal-footer-split">
+          <div class="modal-footer-left">
+            <button type="button" id="emptyTrashBtn" class="btn btn-danger btn-sm hidden">Papierkorb leeren</button>
+          </div>
+          <div class="modal-footer-right">
+            <button type="button" id="closeTrashFooterBtn" class="btn btn-primary">Schließen</button>
+          </div>
         </div>
       </div>
     </div>

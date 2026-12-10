@@ -8,6 +8,7 @@ import argparse
 import base64
 import concurrent.futures
 import datetime
+import hashlib
 import json
 import mimetypes
 import os
@@ -53,6 +54,8 @@ def _user_data_dir() -> Path:
 
 
 CONFIG_DIR = _user_data_dir() if (IS_FROZEN or IS_APP_BUNDLE or not os.access(str(APP_DIR), os.W_OK)) else APP_DIR
+DRAFTS_DIR = CONFIG_DIR / "drafts"
+DRAFT_TRASH_TTL_SECONDS = 24 * 3600
 LOCAL_CONFIG_PATH = CONFIG_DIR / "config.local.json"
 DEFAULT_CONFIG_PATH = APP_DIR / "config.json"
 USER_CONFIG_PATH = Path.home() / ".fiveqthoughts.json"
@@ -63,6 +66,7 @@ SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if platform.system
 DEFAULT_BASE_URL = "http://localhost:11524"
 DEFAULT_CLOUD_URL = "https://api.bra.in"
 DEFAULT_CARD_COUNT = 5
+MAX_CARD_COUNT = 50
 DEFAULT_HOTKEY_TOGGLE = "Ctrl+Alt+Q"
 DEFAULT_HOTKEY_NEW_NOTE = "Ctrl+Alt+N"
 
@@ -201,7 +205,7 @@ class AppConfig:
             self.cloud_api_key = cloud_api_key.strip()
         if connection_mode in ("auto", "local", "cloud"):
             self.connection_mode = connection_mode
-        self.card_count = max(1, min(25, int(card_count)))
+        self.card_count = max(1, min(MAX_CARD_COUNT, int(card_count)))
         if language in ("auto", "de", "en"):
             self.language = language
         if theme in ("auto", "light", "dark"):
@@ -543,73 +547,160 @@ def enrich_thought_dto(dto: dict) -> dict:
     return dto
 
 
-def fetch_single_thought(thought_id: str) -> dict:
+_THOUGHT_CACHE_LOCK = threading.Lock()
+_THOUGHT_DETAIL_CACHE: dict[str, tuple[str, dict]] = {}
+MAX_DETAIL_CACHE_ENTRIES = 300
+
+
+def _cache_get_thought(thought_id: str, expected_modified_at: Optional[str]) -> Optional[dict]:
+    if not expected_modified_at:
+        return None
+    with _THOUGHT_CACHE_LOCK:
+        entry = _THOUGHT_DETAIL_CACHE.get(thought_id)
+        if entry and entry[0] == expected_modified_at:
+            return entry[1]
+    return None
+
+
+def _cache_put_thought(dto: dict) -> None:
+    tid = dto.get("id")
+    mod = dto.get("modifiedAt") or ""
+    if not tid or not mod:
+        return
+    with _THOUGHT_CACHE_LOCK:
+        if tid in _THOUGHT_DETAIL_CACHE:
+            _THOUGHT_DETAIL_CACHE.pop(tid, None)
+        _THOUGHT_DETAIL_CACHE[tid] = (mod, dto)
+        while len(_THOUGHT_DETAIL_CACHE) > MAX_DETAIL_CACHE_ENTRIES:
+            oldest_key = next(iter(_THOUGHT_DETAIL_CACHE))
+            _THOUGHT_DETAIL_CACHE.pop(oldest_key, None)
+
+
+def invalidate_thought_cache(thought_id: Optional[str] = None) -> None:
+    with _THOUGHT_CACHE_LOCK:
+        if thought_id is None:
+            _THOUGHT_DETAIL_CACHE.clear()
+        else:
+            _THOUGHT_DETAIL_CACHE.pop(thought_id, None)
+
+
+def _compute_summaries_signature(summaries: list[dict]) -> str:
+    h = hashlib.sha1()
+    for s in summaries:
+        part = f"{s.get('id')}:{s.get('modifiedAt')}:{s.get('fileCount')}:{s.get('linkCount')}:{s.get('title') or ''}\n"
+        h.update(part.encode("utf-8", errors="ignore"))
+    return f"{len(summaries)}#{h.hexdigest()}"
+
+
+def fetch_single_thought(
+    thought_id: str,
+    expected_modified_at: Optional[str] = None,
+    bypass_cache: bool = False,
+) -> dict:
+    if not bypass_cache:
+        cached = _cache_get_thought(thought_id, expected_modified_at)
+        if cached is not None:
+            return cached
     raw, _ = thebrain_request("GET", f"/api/v2/quick-thoughts/{urllib.parse.quote(thought_id)}")
-    dto = json.loads(raw.decode("utf-8"))
-    return enrich_thought_dto(dto)
+    dto = enrich_thought_dto(json.loads(raw.decode("utf-8")))
+    _cache_put_thought(dto)
+    return dto
 
 
-def fetch_summaries_only(limit: int = DEFAULT_CARD_COUNT) -> dict:
-    """Lightweight poll endpoint to check if the top Quick Thoughts changed."""
-    raw, _ = thebrain_request("GET", "/api/v2/quick-thoughts")
-    summaries = json.loads(raw.decode("utf-8"))
-    if not isinstance(summaries, list):
-        summaries = []
-    top = summaries[:limit]
-    signature = "|".join(
-        f"{s.get('id')}:{s.get('modifiedAt')}:{s.get('fileCount')}:{s.get('linkCount')}"
-        for s in top
-    )
-    return {
-        "totalCount": len(summaries),
-        "signature": f"{len(summaries)}#{signature}",
-        "topSummaries": top,
-        "activeBackend": CONFIG.active_backend,
-    }
+def fetch_details_for_items(items: list[dict]) -> list[dict]:
+    """Fetch full QuickThought details for an ordered list of summary/item dicts, using the detail cache."""
+    valid_items = [item for item in items if isinstance(item, dict) and item.get("id")]
+    if not valid_items:
+        return []
 
+    details_by_id: dict[str, dict] = {}
+    to_fetch: list[dict] = []
+    for item in valid_items:
+        tid = str(item["id"])
+        cached = _cache_get_thought(tid, item.get("modifiedAt"))
+        if cached is not None:
+            details_by_id[tid] = cached
+        else:
+            to_fetch.append(item)
 
-def fetch_top_thoughts(limit: int = DEFAULT_CARD_COUNT) -> dict:
-    raw, _ = thebrain_request("GET", "/api/v2/quick-thoughts")
-    summaries = json.loads(raw.decode("utf-8"))
-    if not isinstance(summaries, list):
-        summaries = []
-
-    top_summaries = summaries[:limit]
-    top_ids = [item["id"] for item in top_summaries if "id" in item]
-
-    details_by_id = {}
-    if top_ids:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(top_ids))) as pool:
-            future_map = {pool.submit(fetch_single_thought, tid): tid for tid in top_ids}
+    if to_fetch:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(to_fetch))) as pool:
+            future_map = {
+                pool.submit(fetch_single_thought, str(item["id"]), item.get("modifiedAt"), True): item
+                for item in to_fetch
+            }
             for fut in concurrent.futures.as_completed(future_map):
-                tid = future_map[fut]
+                item = future_map[fut]
+                tid = str(item["id"])
                 try:
                     details_by_id[tid] = fut.result()
                 except Exception as exc:
-                    summary = next((s for s in top_summaries if s.get("id") == tid), {"id": tid})
                     details_by_id[tid] = enrich_thought_dto(
                         {
                             "id": tid,
-                            "title": summary.get("title"),
-                            "markdown": summary.get("preview") or "",
-                            "deviceName": summary.get("deviceName"),
-                            "capturedAt": summary.get("capturedAt"),
-                            "createdAt": summary.get("createdAt"),
-                            "modifiedAt": summary.get("modifiedAt"),
+                            "title": item.get("title"),
+                            "markdown": item.get("preview") or "",
+                            "deviceName": item.get("deviceName"),
+                            "capturedAt": item.get("capturedAt"),
+                            "createdAt": item.get("createdAt"),
+                            "modifiedAt": item.get("modifiedAt"),
                             "links": [],
                             "files": [],
                             "error": str(exc),
                         }
                     )
 
-    ordered_cards = [details_by_id[tid] for tid in top_ids if tid in details_by_id]
-    signature = "|".join(
-        f"{s.get('id')}:{s.get('modifiedAt')}:{s.get('fileCount')}:{s.get('linkCount')}"
-        for s in top_summaries
-    )
+    return [details_by_id[str(item["id"])] for item in valid_items if str(item["id"]) in details_by_id]
+
+
+def fetch_summaries_only(limit: int = DEFAULT_CARD_COUNT, offset: int = 0) -> dict:
+    """Lightweight poll endpoint to check if any Quick Thoughts changed."""
+    raw, _ = thebrain_request("GET", "/api/v2/quick-thoughts")
+    summaries = json.loads(raw.decode("utf-8"))
+    if not isinstance(summaries, list):
+        summaries = []
+    safe_offset = max(0, offset)
+    safe_limit = max(1, min(MAX_CARD_COUNT, limit))
+    page_slice = summaries[safe_offset : safe_offset + safe_limit]
     return {
         "totalCount": len(summaries),
-        "signature": f"{len(summaries)}#{signature}",
+        "offset": safe_offset,
+        "limit": safe_limit,
+        "signature": _compute_summaries_signature(summaries),
+        "topSummaries": page_slice,
+        "activeBackend": CONFIG.active_backend,
+    }
+
+
+def fetch_top_thoughts(limit: int = DEFAULT_CARD_COUNT, offset: int = 0) -> dict:
+    raw, _ = thebrain_request("GET", "/api/v2/quick-thoughts")
+    summaries = json.loads(raw.decode("utf-8"))
+    if not isinstance(summaries, list):
+        summaries = []
+
+    if limit <= 0:
+        return {
+            "totalCount": len(summaries),
+            "offset": 0,
+            "limit": 0,
+            "signature": _compute_summaries_signature(summaries),
+            "cards": [],
+            "allSummaries": summaries,
+            "activeBackend": CONFIG.active_backend,
+        }
+
+    safe_limit = max(1, min(MAX_CARD_COUNT, limit))
+    safe_offset = max(0, offset)
+    if safe_offset >= len(summaries) and summaries:
+        safe_offset = ((len(summaries) - 1) // safe_limit) * safe_limit
+
+    page_summaries = summaries[safe_offset : safe_offset + safe_limit]
+    ordered_cards = fetch_details_for_items(page_summaries)
+    return {
+        "totalCount": len(summaries),
+        "offset": safe_offset,
+        "limit": safe_limit,
+        "signature": _compute_summaries_signature(summaries),
         "cards": ordered_cards,
         "allSummaries": summaries,
         "activeBackend": CONFIG.active_backend,
@@ -703,6 +794,423 @@ def update_quick_thought(
         )
 
     return fetch_single_thought(thought_id)
+
+
+# ---------------------------------------------------------------------------
+# Local Autosave Draft Store (with 24h Trash retention)
+# ---------------------------------------------------------------------------
+
+_DRAFT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,96}$")
+
+
+def _utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _utc_now_iso() -> str:
+    return _utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _parse_iso_utc(raw: Optional[str]) -> Optional[datetime.datetime]:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        s = raw.strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(datetime.timezone.utc)
+    except Exception:
+        return None
+
+
+def _sanitize_draft_id(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", (raw or "").strip())
+    if not cleaned:
+        cleaned = f"draft_{uuid.uuid4().hex[:16]}"
+    return cleaned[:96]
+
+
+class DraftStore:
+    """Thread-safe local file-backed draft store with 24h trash retention."""
+
+    def __init__(self, base_dir: Path, trash_ttl_seconds: int = DRAFT_TRASH_TTL_SECONDS):
+        self.base_dir = base_dir
+        self.trash_ttl_seconds = trash_ttl_seconds
+        self._lock = threading.Lock()
+
+    def _ensure_dir(self) -> None:
+        self.base_dir.mkdir(parents=True, exist_ok=True)
+
+    def _json_path(self, draft_id: str) -> Path:
+        if not _DRAFT_ID_RE.match(draft_id):
+            raise ValueError("Invalid draft ID")
+        return self.base_dir / f"{draft_id}.json"
+
+    def _files_dir(self, draft_id: str) -> Path:
+        if not _DRAFT_ID_RE.match(draft_id):
+            raise ValueError("Invalid draft ID")
+        return self.base_dir / f"{draft_id}_files"
+
+    def _delete_files_unlocked(self, draft_id: str) -> None:
+        jp = self._json_path(draft_id)
+        fd = self._files_dir(draft_id)
+        try:
+            if jp.exists():
+                jp.unlink()
+        except Exception:
+            pass
+        try:
+            if fd.exists():
+                shutil.rmtree(fd, ignore_errors=True)
+        except Exception:
+            pass
+
+    def _read_raw_unlocked(self, draft_id: str) -> Optional[dict]:
+        jp = self._json_path(draft_id)
+        if not jp.is_file():
+            return None
+        try:
+            return json.loads(jp.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
+    def _write_raw_unlocked(self, draft_id: str, data: dict) -> None:
+        self._ensure_dir()
+        jp = self._json_path(draft_id)
+        tmp = jp.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(str(tmp), str(jp))
+
+    def _is_expired_trash(self, data: dict, now: Optional[datetime.datetime] = None) -> bool:
+        if data.get("status") != "deleted":
+            return False
+        deleted_dt = _parse_iso_utc(data.get("deletedAt"))
+        if deleted_dt is None:
+            return False
+        ref_now = now or _utc_now()
+        return (ref_now - deleted_dt).total_seconds() >= self.trash_ttl_seconds
+
+    def purge_expired_unlocked(self) -> int:
+        if not self.base_dir.is_dir():
+            return 0
+        now = _utc_now()
+        removed = 0
+        for jp in list(self.base_dir.glob("*.json")):
+            draft_id = jp.stem
+            if not _DRAFT_ID_RE.match(draft_id):
+                continue
+            data = self._read_raw_unlocked(draft_id)
+            if data is None:
+                continue
+            if self._is_expired_trash(data, now=now):
+                self._delete_files_unlocked(draft_id)
+                removed += 1
+        return removed
+
+    def _public_summary(self, data: dict) -> dict:
+        draft_id = data["id"]
+        attachments_meta = []
+        for att in data.get("stagedAttachments") or []:
+            att_id = att.get("id") or ""
+            ct = att.get("contentType") or "application/octet-stream"
+            attachments_meta.append({
+                "id": att_id,
+                "name": att.get("name") or "file",
+                "contentType": ct,
+                "byteLength": att.get("byteLength") or 0,
+                "proxyUrl": f"/api/drafts/{urllib.parse.quote(draft_id)}/files/{urllib.parse.quote(att_id)}" if att_id else "",
+            })
+        expires_at = None
+        if data.get("status") == "deleted":
+            deleted_dt = _parse_iso_utc(data.get("deletedAt"))
+            if deleted_dt is not None:
+                exp = deleted_dt + datetime.timedelta(seconds=self.trash_ttl_seconds)
+                expires_at = exp.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        return {
+            "id": draft_id,
+            "kind": data.get("kind") or ("edit" if data.get("thoughtId") else "new"),
+            "thoughtId": data.get("thoughtId") or None,
+            "status": data.get("status") or "draft",
+            "title": data.get("title") or "",
+            "markdown": data.get("markdown") or "",
+            "links": data.get("links") or [],
+            "deletedFileIds": data.get("deletedFileIds") or [],
+            "stagedAttachments": attachments_meta,
+            "attachmentCount": len(attachments_meta),
+            "baseMarkdown": data.get("baseMarkdown") if "baseMarkdown" in data else None,
+            "baseModifiedAt": data.get("baseModifiedAt") or None,
+            "lastError": data.get("lastError") or None,
+            "createdAt": data.get("createdAt") or "",
+            "updatedAt": data.get("updatedAt") or "",
+            "deletedAt": data.get("deletedAt") or None,
+            "expiresAt": expires_at,
+        }
+
+    def list_drafts(self) -> dict:
+        with self._lock:
+            self.purge_expired_unlocked()
+            drafts = []
+            trashed = []
+            if self.base_dir.is_dir():
+                for jp in self.base_dir.glob("*.json"):
+                    draft_id = jp.stem
+                    if not _DRAFT_ID_RE.match(draft_id):
+                        continue
+                    data = self._read_raw_unlocked(draft_id)
+                    if not data or not isinstance(data, dict):
+                        continue
+                    data.setdefault("id", draft_id)
+                    summary = self._public_summary(data)
+                    if summary["status"] == "deleted":
+                        trashed.append(summary)
+                    else:
+                        drafts.append(summary)
+            drafts.sort(key=lambda d: d.get("updatedAt") or "", reverse=True)
+            trashed.sort(key=lambda d: d.get("deletedAt") or d.get("updatedAt") or "", reverse=True)
+            return {
+                "drafts": drafts,
+                "trashed": trashed,
+                "trashTtlHours": int(self.trash_ttl_seconds // 3600),
+            }
+
+    def get_draft(self, draft_id: str, include_data_urls: bool = True) -> Optional[dict]:
+        with self._lock:
+            self.purge_expired_unlocked()
+            if not _DRAFT_ID_RE.match(draft_id):
+                return None
+            data = self._read_raw_unlocked(draft_id)
+            if not data:
+                return None
+            data.setdefault("id", draft_id)
+            out = self._public_summary(data)
+            if include_data_urls:
+                fdir = self._files_dir(draft_id)
+                enriched_atts = []
+                for att in data.get("stagedAttachments") or []:
+                    att_id = att.get("id") or ""
+                    fname = att.get("fileName") or f"{att_id}.bin"
+                    ct = att.get("contentType") or "application/octet-stream"
+                    fpath = fdir / fname
+                    data_url = ""
+                    byte_len = att.get("byteLength") or 0
+                    if fpath.is_file():
+                        raw = fpath.read_bytes()
+                        byte_len = len(raw)
+                        b64 = base64.b64encode(raw).decode("ascii")
+                        data_url = f"data:{ct};base64,{b64}"
+                    enriched_atts.append({
+                        "id": att_id,
+                        "name": att.get("name") or "file",
+                        "contentType": ct,
+                        "byteLength": byte_len,
+                        "dataUrl": data_url,
+                        "proxyUrl": f"/api/drafts/{urllib.parse.quote(draft_id)}/files/{urllib.parse.quote(att_id)}" if att_id else "",
+                    })
+                out["stagedAttachments"] = enriched_atts
+            return out
+
+    def read_attachment_bytes(self, draft_id: str, att_id: str) -> Optional[tuple[bytes, str, str]]:
+        with self._lock:
+            if not _DRAFT_ID_RE.match(draft_id) or not _DRAFT_ID_RE.match(att_id):
+                return None
+            data = self._read_raw_unlocked(draft_id)
+            if not data:
+                return None
+            for att in data.get("stagedAttachments") or []:
+                if att.get("id") == att_id:
+                    fname = att.get("fileName") or f"{att_id}.bin"
+                    fpath = self._files_dir(draft_id) / fname
+                    if not fpath.is_file():
+                        return None
+                    return (
+                        fpath.read_bytes(),
+                        att.get("contentType") or "application/octet-stream",
+                        att.get("name") or "file",
+                    )
+            return None
+
+    def upsert_draft(self, payload: dict) -> dict:
+        with self._lock:
+            self.purge_expired_unlocked()
+            thought_id = (payload.get("thoughtId") or "").strip() or None
+            kind = "edit" if thought_id else (payload.get("kind") or "new")
+            raw_id = (payload.get("id") or "").strip()
+            if not raw_id:
+                if thought_id:
+                    raw_id = f"edit_{_sanitize_draft_id(thought_id)}"
+                else:
+                    raw_id = f"new_{uuid.uuid4().hex[:16]}"
+            draft_id = _sanitize_draft_id(raw_id)
+
+            existing = self._read_raw_unlocked(draft_id) or {}
+            now_iso = _utc_now_iso()
+
+            # Handle staged attachments: persist new dataUrls to disk, keep existing ones
+            incoming_atts = payload.get("stagedAttachments")
+            if incoming_atts is None:
+                persisted_atts = existing.get("stagedAttachments") or []
+            else:
+                fdir = self._files_dir(draft_id)
+                existing_by_id = {a.get("id"): a for a in (existing.get("stagedAttachments") or []) if a.get("id")}
+                persisted_atts = []
+                kept_files = set()
+
+                for idx, att in enumerate(incoming_atts):
+                    if not isinstance(att, dict):
+                        continue
+                    att_id = _sanitize_draft_id(att.get("id") or f"att_{idx}_{uuid.uuid4().hex[:8]}")
+                    name = att.get("name") or "file"
+                    ct = att.get("contentType") or "application/octet-stream"
+                    data_url = att.get("dataUrl") or ""
+                    fname = f"{att_id}.bin"
+
+                    if data_url and "," in data_url:
+                        header, b64_part = data_url.split(",", 1)
+                        if header.startswith("data:") and ";base64" in header:
+                            extracted_ct = header[5:].split(";", 1)[0]
+                            if extracted_ct:
+                                ct = extracted_ct
+                        raw_bytes = base64.b64decode(b64_part)
+                        fdir.mkdir(parents=True, exist_ok=True)
+                        (fdir / fname).write_bytes(raw_bytes)
+                        byte_len = len(raw_bytes)
+                        kept_files.add(fname)
+                        persisted_atts.append({
+                            "id": att_id,
+                            "name": name,
+                            "contentType": ct,
+                            "byteLength": byte_len,
+                            "fileName": fname,
+                        })
+                    elif att_id in existing_by_id:
+                        prev = existing_by_id[att_id]
+                        prev_fname = prev.get("fileName") or fname
+                        if (fdir / prev_fname).is_file():
+                            kept_files.add(prev_fname)
+                            persisted_atts.append({
+                                "id": att_id,
+                                "name": name,
+                                "contentType": ct or prev.get("contentType") or "application/octet-stream",
+                                "byteLength": prev.get("byteLength") or 0,
+                                "fileName": prev_fname,
+                            })
+
+                # Clean up orphaned attachment files
+                if fdir.is_dir():
+                    for p in list(fdir.iterdir()):
+                        if p.is_file() and p.name not in kept_files:
+                            try:
+                                p.unlink()
+                            except Exception:
+                                pass
+                    if not kept_files:
+                        try:
+                            fdir.rmdir()
+                        except Exception:
+                            pass
+
+            markdown = payload.get("markdown") if "markdown" in payload else (existing.get("markdown") or "")
+            links = payload.get("links") if "links" in payload else (existing.get("links") or [])
+            deleted_file_ids = (
+                payload.get("deletedFileIds")
+                if "deletedFileIds" in payload
+                else (existing.get("deletedFileIds") or [])
+            )
+            title = payload.get("title") if "title" in payload else (existing.get("title") or "")
+            base_markdown = (
+                payload.get("baseMarkdown")
+                if "baseMarkdown" in payload
+                else existing.get("baseMarkdown")
+            )
+            base_modified_at = (
+                payload.get("baseModifiedAt")
+                if "baseModifiedAt" in payload
+                else existing.get("baseModifiedAt")
+            )
+            last_error = (
+                payload.get("lastError")
+                if "lastError" in payload
+                else existing.get("lastError")
+            )
+
+            record = {
+                "id": draft_id,
+                "kind": kind,
+                "thoughtId": thought_id,
+                "status": "draft",
+                "title": title,
+                "markdown": markdown,
+                "links": links,
+                "deletedFileIds": deleted_file_ids,
+                "stagedAttachments": persisted_atts,
+                "baseMarkdown": base_markdown,
+                "baseModifiedAt": base_modified_at,
+                "lastError": last_error,
+                "createdAt": existing.get("createdAt") or now_iso,
+                "updatedAt": now_iso,
+                "deletedAt": None,
+            }
+            self._write_raw_unlocked(draft_id, record)
+            return self._public_summary(record)
+
+    def trash_draft(self, draft_id: str) -> Optional[dict]:
+        with self._lock:
+            self.purge_expired_unlocked()
+            if not _DRAFT_ID_RE.match(draft_id):
+                return None
+            data = self._read_raw_unlocked(draft_id)
+            if not data:
+                return None
+            now_iso = _utc_now_iso()
+            data["status"] = "deleted"
+            data["deletedAt"] = now_iso
+            data["updatedAt"] = now_iso
+            self._write_raw_unlocked(draft_id, data)
+            return self._public_summary(data)
+
+    def restore_draft(self, draft_id: str) -> Optional[dict]:
+        with self._lock:
+            self.purge_expired_unlocked()
+            if not _DRAFT_ID_RE.match(draft_id):
+                return None
+            data = self._read_raw_unlocked(draft_id)
+            if not data:
+                return None
+            now_iso = _utc_now_iso()
+            data["status"] = "draft"
+            data["deletedAt"] = None
+            data["updatedAt"] = now_iso
+            self._write_raw_unlocked(draft_id, data)
+            return self._public_summary(data)
+
+    def delete_permanent(self, draft_id: str) -> bool:
+        with self._lock:
+            if not _DRAFT_ID_RE.match(draft_id):
+                return False
+            existed = self._json_path(draft_id).is_file() or self._files_dir(draft_id).is_dir()
+            self._delete_files_unlocked(draft_id)
+            return existed
+
+    def empty_trash(self) -> int:
+        with self._lock:
+            if not self.base_dir.is_dir():
+                return 0
+            removed = 0
+            for jp in list(self.base_dir.glob("*.json")):
+                draft_id = jp.stem
+                if not _DRAFT_ID_RE.match(draft_id):
+                    continue
+                data = self._read_raw_unlocked(draft_id)
+                if data and data.get("status") == "deleted":
+                    self._delete_files_unlocked(draft_id)
+                    removed += 1
+            return removed
+
+
+DRAFT_STORE = DraftStore(DRAFTS_DIR)
 
 
 def copy_text_to_os_clipboard(text: str) -> None:
@@ -914,21 +1422,52 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/thoughts/poll":
                 limit = int(qs.get("limit", [CONFIG.card_count])[0])
-                data = fetch_summaries_only(limit=limit)
+                offset = int(qs.get("offset", [0])[0])
+                data = fetch_summaries_only(limit=limit, offset=offset)
                 self._send_json(HTTPStatus.OK, data)
                 return
 
             if path == "/api/thoughts":
                 limit = int(qs.get("limit", [CONFIG.card_count])[0])
-                data = fetch_top_thoughts(limit=limit)
+                offset = int(qs.get("offset", [0])[0])
+                data = fetch_top_thoughts(limit=limit, offset=offset)
                 self._send_json(HTTPStatus.OK, data)
                 return
 
             if path.startswith("/api/thoughts/"):
                 thought_id = urllib.parse.unquote(path.split("/api/thoughts/", 1)[1].strip("/"))
-                dto = fetch_single_thought(thought_id)
+                dto = fetch_single_thought(thought_id, bypass_cache=True)
                 self._send_json(HTTPStatus.OK, dto)
                 return
+
+            if path == "/api/drafts":
+                self._send_json(HTTPStatus.OK, DRAFT_STORE.list_drafts())
+                return
+
+            if path.startswith("/api/drafts/"):
+                sub = path.split("/api/drafts/", 1)[1].strip("/")
+                parts = [urllib.parse.unquote(p) for p in sub.split("/") if p]
+                if len(parts) == 3 and parts[1] == "files":
+                    res = DRAFT_STORE.read_attachment_bytes(parts[0], parts[2])
+                    if not res:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Draft attachment not found"})
+                        return
+                    raw_bytes, ct, fname = res
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", ct)
+                    self.send_header("Content-Length", str(len(raw_bytes)))
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Content-Disposition", f'inline; filename="{re.sub(r"[^A-Za-z0-9._-]", "_", fname)}"')
+                    self.end_headers()
+                    self.wfile.write(raw_bytes)
+                    return
+                if len(parts) == 1:
+                    draft = DRAFT_STORE.get_draft(parts[0], include_data_urls=True)
+                    if not draft:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Draft not found"})
+                        return
+                    self._send_json(HTTPStatus.OK, draft)
+                    return
 
             if path == "/api/clipboard/image":
                 img_bytes, fname = read_image_from_os_clipboard()
@@ -1142,13 +1681,51 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if path == "/api/thoughts/details":
+                raw_items = body.get("items")
+                if not isinstance(raw_items, list):
+                    raw_ids = body.get("ids") or []
+                    raw_items = [{"id": str(i)} for i in raw_ids if i]
+                cards = fetch_details_for_items(raw_items[:MAX_CARD_COUNT])
+                self._send_json(HTTPStatus.OK, {"cards": cards, "activeBackend": CONFIG.active_backend})
+                return
+
             if path == "/api/thoughts":
                 markdown = body.get("markdown") or ""
                 links = body.get("links") or []
                 attachments = body.get("attachments") or []
                 created_dto = create_quick_thought(markdown=markdown, links=links, attachments=attachments)
+                _cache_put_thought(created_dto)
                 self._send_json(HTTPStatus.OK, created_dto)
                 return
+
+            if path == "/api/drafts":
+                saved = DRAFT_STORE.upsert_draft(body)
+                self._send_json(HTTPStatus.OK, saved)
+                return
+
+            if path == "/api/drafts/trash/empty":
+                removed = DRAFT_STORE.empty_trash()
+                self._send_json(HTTPStatus.OK, {"ok": True, "removed": removed})
+                return
+
+            if path.startswith("/api/drafts/"):
+                sub = path.split("/api/drafts/", 1)[1].strip("/")
+                parts = [urllib.parse.unquote(p) for p in sub.split("/") if p]
+                if len(parts) == 2 and parts[1] == "trash":
+                    res = DRAFT_STORE.trash_draft(parts[0])
+                    if not res:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Draft not found"})
+                        return
+                    self._send_json(HTTPStatus.OK, res)
+                    return
+                if len(parts) == 2 and parts[1] == "restore":
+                    res = DRAFT_STORE.restore_draft(parts[0])
+                    if not res:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Draft not found"})
+                        return
+                    self._send_json(HTTPStatus.OK, res)
+                    return
 
             if path == "/api/clipboard/text":
                 text = body.get("text") or ""
@@ -1219,6 +1796,10 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
                     new_attachments=new_attachments,
                     delete_file_ids=delete_file_ids,
                 )
+                invalidate_thought_cache(thought_id)
+                _cache_put_thought(updated_dto)
+                # Clean up any local edit draft for this thought after a successful save
+                DRAFT_STORE.delete_permanent(f"edit_{_sanitize_draft_id(thought_id)}")
                 self._send_json(HTTPStatus.OK, updated_dto)
                 return
 
@@ -1240,7 +1821,14 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/thoughts/"):
                 thought_id = urllib.parse.unquote(path.split("/api/thoughts/", 1)[1].strip("/"))
                 thebrain_request("DELETE", f"/api/v2/quick-thoughts/{urllib.parse.quote(thought_id)}")
+                invalidate_thought_cache(thought_id)
                 self._send_json(HTTPStatus.OK, {"ok": True, "deletedId": thought_id})
+                return
+
+            if path.startswith("/api/drafts/"):
+                draft_id = urllib.parse.unquote(path.split("/api/drafts/", 1)[1].strip("/"))
+                DRAFT_STORE.delete_permanent(draft_id)
+                self._send_json(HTTPStatus.OK, {"ok": True, "deletedId": draft_id})
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
