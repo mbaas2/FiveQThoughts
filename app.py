@@ -1950,7 +1950,29 @@ def ensure_macos_native_app() -> Optional[Path]:
             print(f"Warnung: Native macOS-App konnte nicht kompiliert werden: {proc.stderr}")
             return None
 
-    return MACOS_APP_BINARY if MACOS_APP_BINARY.is_file() else None
+    if not MACOS_APP_BINARY.is_file():
+        return None
+
+    # Remove any stale stapled notarization ticket and re-sign ad-hoc after
+    # updating Info.plist / Resources / binary so an older sealed signature
+    # does not trigger macOS Gatekeeper ("app is damaged").
+    stale_ticket = MACOS_APP_BUNDLE / "Contents" / "CodeResources"
+    if stale_ticket.is_file():
+        try:
+            stale_ticket.unlink()
+        except OSError:
+            pass
+    codesign = "/usr/bin/codesign"
+    if os.path.isfile(codesign):
+        sign_proc = subprocess.run(
+            [codesign, "--force", "--deep", "--sign", "-", str(MACOS_APP_BUNDLE)],
+            capture_output=True,
+            text=True,
+        )
+        if sign_proc.returncode != 0:
+            print(f"Warnung: Ad-hoc-Signierung von FiveQThoughts.app fehlgeschlagen: {sign_proc.stderr}")
+
+    return MACOS_APP_BINARY
 
 
 def ensure_windows_native_app() -> Optional[Path]:

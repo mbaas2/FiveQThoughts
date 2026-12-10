@@ -473,8 +473,10 @@ function applyStaticTranslations() {
   els.closeLightboxBtn.textContent = t("lightbox.closeBtn");
 
   // Filter & pagination bar
+  const isMac = state.platform === "Darwin";
   if (els.searchInput) {
-    els.searchInput.placeholder = t("filter.searchPlaceholder");
+    const searchPh = t("filter.searchPlaceholder");
+    els.searchInput.placeholder = isMac ? searchPh.replace("Ctrl+F", "⌘F") : searchPh;
   }
   if (els.searchClearBtn) {
     els.searchClearBtn.title = t("filter.clearSearch");
@@ -503,12 +505,14 @@ function applyStaticTranslations() {
     els.pageFirstBtn.setAttribute("aria-label", t("pager.firstTitle"));
   }
   if (els.pagePrevBtn) {
-    els.pagePrevBtn.title = t("pager.prevTitle");
-    els.pagePrevBtn.setAttribute("aria-label", t("pager.prevTitle"));
+    const prevTitle = isMac ? t("pager.prevTitle").replace("Alt+", "⌥") : t("pager.prevTitle");
+    els.pagePrevBtn.title = prevTitle;
+    els.pagePrevBtn.setAttribute("aria-label", prevTitle);
   }
   if (els.pageNextBtn) {
-    els.pageNextBtn.title = t("pager.nextTitle");
-    els.pageNextBtn.setAttribute("aria-label", t("pager.nextTitle"));
+    const nextTitle = isMac ? t("pager.nextTitle").replace("Alt+", "⌥") : t("pager.nextTitle");
+    els.pageNextBtn.title = nextTitle;
+    els.pageNextBtn.setAttribute("aria-label", nextTitle);
   }
   if (els.pageLastBtn) {
     els.pageLastBtn.title = t("pager.lastTitle");
@@ -4012,10 +4016,14 @@ if (els.editorConflictDiffBtn) {
     }
   });
 }
-window.addEventListener("beforeunload", () => {
+function flushEditorBeforeClose() {
   flushAutosaveKeepalive();
+  state.skipAutosaveOnUnload = true;
   announceEditorPresence(false);
-});
+}
+window.flushEditorBeforeClose = flushEditorBeforeClose;
+window.addEventListener("beforeunload", flushEditorBeforeClose);
+window.addEventListener("pagehide", flushEditorBeforeClose);
 
 if (els.discardDraftBtn) {
   els.discardDraftBtn.addEventListener("click", async () => {

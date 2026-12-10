@@ -193,6 +193,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelega
             sender.orderOut(nil)
             return false
         }
+        if let editorWebView = sender.contentView as? WKWebView {
+            editorWebView.evaluateJavaScript("window.flushEditorBeforeClose && window.flushEditorBeforeClose()", completionHandler: nil)
+        }
         return true
     }
 
