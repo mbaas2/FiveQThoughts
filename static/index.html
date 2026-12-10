@@ -403,6 +403,92 @@
     </div>
   </div>
 
+  <!-- Transfer to Brain Modal -->
+  <div id="transferModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="transferModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h2 id="transferModalTitle">🧠 Quick Thought ins Brain übertragen</h2>
+        <button id="closeTransferBtn" type="button" class="btn-icon" aria-label="Schließen">✕</button>
+      </div>
+      <form id="transferForm" class="modal-body">
+        <div id="transferStatusBox" class="transfer-status hidden"></div>
+
+        <div class="transfer-grid-2">
+          <div class="field">
+            <label for="transferNameInput" id="transferNameLabel">Thought-Name</label>
+            <input type="text" id="transferNameInput" required placeholder="Name des neuen Thoughts …" />
+          </div>
+          <div class="field">
+            <label for="transferLabelInput" id="transferLabelLabel">Label (optional)</label>
+            <input type="text" id="transferLabelInput" placeholder="Optionales Label …" />
+          </div>
+        </div>
+
+        <div class="transfer-grid-2">
+          <div class="field">
+            <label for="transferBrainSelect" id="transferBrainLabel">Ziel-Brain</label>
+            <select id="transferBrainSelect"></select>
+          </div>
+          <div class="field">
+            <label for="transferRelationSelect" id="transferRelationLabel">Verbindungsart</label>
+            <select id="transferRelationSelect">
+              <option value="1" id="transferRelChildOpt">Untergedanke (Child)</option>
+              <option value="2" id="transferRelParentOpt">Übergedanke (Parent)</option>
+              <option value="3" id="transferRelJumpOpt">Querverbindung (Jump)</option>
+              <option value="4" id="transferRelSiblingOpt">Geschwister (Sibling)</option>
+              <option value="0" id="transferRelNoneOpt">Unverknüpft (freistehend)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="transferTargetWrap" class="field">
+          <label for="transferTargetSelect" id="transferTargetLabel">Ziel-Thought</label>
+          <select id="transferTargetSelect"></select>
+          <div class="transfer-search-box">
+            <input type="text" id="transferTargetSearchInput" placeholder="Oder Thought im Brain suchen …" autocomplete="off" />
+            <div id="transferTargetSearchResults" class="transfer-search-results hidden"></div>
+          </div>
+        </div>
+
+        <div class="transfer-grid-2">
+          <div class="field">
+            <label for="transferTypeSelect" id="transferTypeLabel">Thought-Type (optional)</label>
+            <select id="transferTypeSelect">
+              <option value="">— Kein Type —</option>
+            </select>
+            <input type="text" id="transferNewTypeInput" class="transfer-sub-input" placeholder="Oder neuen Type anlegen …" />
+          </div>
+          <div class="field">
+            <label id="transferTagsLabel">Tags (optional)</label>
+            <div id="transferTagsList" class="transfer-tags-list"></div>
+            <div class="transfer-new-tag-row">
+              <input type="text" id="transferNewTagInput" class="transfer-sub-input" placeholder="Neuen Tag hinzufügen (Enter) …" />
+              <button type="button" id="transferAddTagBtn" class="btn btn-secondary btn-sm">＋</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="transfer-options">
+          <label class="checkbox-label">
+            <input type="checkbox" id="transferDeleteAfterCheck" checked />
+            <span id="transferDeleteAfterText">Nach Übertragung aus Quick Thoughts löschen (Verschieben)</span>
+          </label>
+          <label class="checkbox-label" id="transferActivateAfterWrap">
+            <input type="checkbox" id="transferActivateAfterCheck" checked />
+            <span id="transferActivateAfterText">Neuen Thought danach in TheBrain Desktop aktivieren</span>
+          </label>
+        </div>
+
+        <div id="transferSummaryLine" class="transfer-summary"></div>
+
+        <div class="modal-footer">
+          <button type="button" id="cancelTransferBtn" class="btn btn-ghost">Abbrechen</button>
+          <button type="submit" id="submitTransferBtn" class="btn btn-primary">🧠 Ins Brain übertragen</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Trash Modal (Deleted Drafts, 24h retention) -->
   <div id="trashModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="trashTitle">
     <div class="modal-card modal-card-wide">

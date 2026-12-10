@@ -168,6 +168,45 @@ const els = {
   closeTrashBtn: document.getElementById("closeTrashBtn"),
   closeTrashFooterBtn: document.getElementById("closeTrashFooterBtn"),
   emptyTrashBtn: document.getElementById("emptyTrashBtn"),
+  // Transfer to Brain modal
+  transferModal: document.getElementById("transferModal"),
+  transferModalTitle: document.getElementById("transferModalTitle"),
+  closeTransferBtn: document.getElementById("closeTransferBtn"),
+  transferForm: document.getElementById("transferForm"),
+  transferStatusBox: document.getElementById("transferStatusBox"),
+  transferNameLabel: document.getElementById("transferNameLabel"),
+  transferNameInput: document.getElementById("transferNameInput"),
+  transferLabelLabel: document.getElementById("transferLabelLabel"),
+  transferLabelInput: document.getElementById("transferLabelInput"),
+  transferBrainLabel: document.getElementById("transferBrainLabel"),
+  transferBrainSelect: document.getElementById("transferBrainSelect"),
+  transferRelationLabel: document.getElementById("transferRelationLabel"),
+  transferRelationSelect: document.getElementById("transferRelationSelect"),
+  transferRelChildOpt: document.getElementById("transferRelChildOpt"),
+  transferRelParentOpt: document.getElementById("transferRelParentOpt"),
+  transferRelJumpOpt: document.getElementById("transferRelJumpOpt"),
+  transferRelSiblingOpt: document.getElementById("transferRelSiblingOpt"),
+  transferRelNoneOpt: document.getElementById("transferRelNoneOpt"),
+  transferTargetWrap: document.getElementById("transferTargetWrap"),
+  transferTargetLabel: document.getElementById("transferTargetLabel"),
+  transferTargetSelect: document.getElementById("transferTargetSelect"),
+  transferTargetSearchInput: document.getElementById("transferTargetSearchInput"),
+  transferTargetSearchResults: document.getElementById("transferTargetSearchResults"),
+  transferTypeLabel: document.getElementById("transferTypeLabel"),
+  transferTypeSelect: document.getElementById("transferTypeSelect"),
+  transferNewTypeInput: document.getElementById("transferNewTypeInput"),
+  transferTagsLabel: document.getElementById("transferTagsLabel"),
+  transferTagsList: document.getElementById("transferTagsList"),
+  transferNewTagInput: document.getElementById("transferNewTagInput"),
+  transferAddTagBtn: document.getElementById("transferAddTagBtn"),
+  transferDeleteAfterCheck: document.getElementById("transferDeleteAfterCheck"),
+  transferDeleteAfterText: document.getElementById("transferDeleteAfterText"),
+  transferActivateAfterWrap: document.getElementById("transferActivateAfterWrap"),
+  transferActivateAfterCheck: document.getElementById("transferActivateAfterCheck"),
+  transferActivateAfterText: document.getElementById("transferActivateAfterText"),
+  transferSummaryLine: document.getElementById("transferSummaryLine"),
+  cancelTransferBtn: document.getElementById("cancelTransferBtn"),
+  submitTransferBtn: document.getElementById("submitTransferBtn"),
   editorForm: document.getElementById("editorForm"),
   editorNoteLabel: document.getElementById("editorNoteLabel"),
   editorNoteHint: document.getElementById("editorNoteHint"),
@@ -386,6 +425,31 @@ function applyStaticTranslations() {
   if (els.emptyTrashBtn) els.emptyTrashBtn.textContent = t("drafts.trashEmptyBtn");
   if (els.closeTrashFooterBtn) els.closeTrashFooterBtn.textContent = t("drafts.trashCloseBtn");
   if (els.closeTrashBtn) els.closeTrashBtn.setAttribute("aria-label", t("editor.closeAria"));
+  if (els.transferModalTitle) els.transferModalTitle.textContent = t("transfer.title");
+  if (els.closeTransferBtn) els.closeTransferBtn.setAttribute("aria-label", t("editor.closeAria"));
+  if (els.transferNameLabel) els.transferNameLabel.textContent = t("transfer.nameLabel");
+  if (els.transferNameInput) els.transferNameInput.placeholder = t("transfer.namePlaceholder");
+  if (els.transferLabelLabel) els.transferLabelLabel.textContent = t("transfer.labelLabel");
+  if (els.transferLabelInput) els.transferLabelInput.placeholder = t("transfer.labelPlaceholder");
+  if (els.transferBrainLabel) els.transferBrainLabel.textContent = t("transfer.brainLabel");
+  if (els.transferRelationLabel) els.transferRelationLabel.textContent = t("transfer.relationLabel");
+  if (els.transferRelChildOpt) els.transferRelChildOpt.textContent = t("transfer.relationChild");
+  if (els.transferRelParentOpt) els.transferRelParentOpt.textContent = t("transfer.relationParent");
+  if (els.transferRelJumpOpt) els.transferRelJumpOpt.textContent = t("transfer.relationJump");
+  if (els.transferRelSiblingOpt) els.transferRelSiblingOpt.textContent = t("transfer.relationSibling");
+  if (els.transferRelNoneOpt) els.transferRelNoneOpt.textContent = t("transfer.relationNone");
+  if (els.transferTargetLabel) els.transferTargetLabel.textContent = t("transfer.targetLabel");
+  if (els.transferTargetSearchInput) els.transferTargetSearchInput.placeholder = t("transfer.targetSearchPlaceholder");
+  if (els.transferTypeLabel) els.transferTypeLabel.textContent = t("transfer.typeLabel");
+  if (els.transferNewTypeInput) els.transferNewTypeInput.placeholder = t("transfer.newTypePlaceholder");
+  if (els.transferTagsLabel) els.transferTagsLabel.textContent = t("transfer.tagsLabel");
+  if (els.transferNewTagInput) els.transferNewTagInput.placeholder = t("transfer.newTagPlaceholder");
+  if (els.transferDeleteAfterText) els.transferDeleteAfterText.textContent = t("transfer.deleteAfterLabel");
+  if (els.transferActivateAfterText) els.transferActivateAfterText.textContent = t("transfer.activateAfterLabel");
+  if (els.cancelTransferBtn) els.cancelTransferBtn.textContent = t("transfer.cancelBtn");
+  if (els.submitTransferBtn && !els.submitTransferBtn.disabled) {
+    els.submitTransferBtn.textContent = t("transfer.submitBtn");
+  }
   if (els.deleteEditorBtn) {
     els.deleteEditorBtn.textContent = t("cards.deleteBtn");
   }
@@ -2418,6 +2482,15 @@ function renderCards() {
     editBtn.title = t("cards.editBtnTitle");
     editBtn.addEventListener("click", () => openEditModal(card));
     leftActions.appendChild(editBtn);
+
+    // Transfer to Brain Button
+    const transferBtn = document.createElement("button");
+    transferBtn.type = "button";
+    transferBtn.className = "btn btn-secondary btn-sm";
+    transferBtn.textContent = t("cards.transferBtn");
+    transferBtn.title = t("cards.transferBtnTitle");
+    transferBtn.addEventListener("click", () => openTransferModal(card));
+    leftActions.appendChild(transferBtn);
 
     const rightActions = document.createElement("div");
     rightActions.className = "card-footer-right";
@@ -4696,6 +4769,7 @@ document.addEventListener("keydown", (e) => {
     !els.editorModal.classList.contains("hidden") ||
     !els.settingsModal.classList.contains("hidden") ||
     (els.trashModal && !els.trashModal.classList.contains("hidden")) ||
+    (els.transferModal && !els.transferModal.classList.contains("hidden")) ||
     !els.aboutModal.classList.contains("hidden") ||
     !els.lightboxModal.classList.contains("hidden");
 
@@ -4754,6 +4828,10 @@ document.addEventListener("keydown", (e) => {
     }
     if (els.trashModal && !els.trashModal.classList.contains("hidden")) {
       closeTrashModal();
+      return;
+    }
+    if (els.transferModal && !els.transferModal.classList.contains("hidden")) {
+      closeTransferModal();
       return;
     }
     closeAboutModal();
@@ -5116,3 +5194,509 @@ if (window.ResizeObserver && els.cardsContainer && !IS_STANDALONE_EDITOR) {
   updateGridLayout();
   startPolling();
 })();
+
+
+/* --- Transfer Quick Thought to Brain --- */
+
+const transferState = {
+  card: null,
+  brains: [],
+  appState: null,
+  isLocal: false,
+  selectedBrainId: "",
+  targets: [],
+  types: [],
+  tags: [],
+  selectedTagIds: new Set(),
+  newTagNames: [],
+  searchTimer: null,
+  submitting: false,
+};
+
+function deriveThoughtNameFromCard(card) {
+  if (!card) return "";
+  const rawTitle = (card.title || "").trim();
+  if (rawTitle) return rawTitle.slice(0, 180);
+  const md = (card.markdown || "").trim();
+  if (md) {
+    for (const line of md.split(/\r?\n/)) {
+      const cleaned = line
+        .replace(/^#+\s*/, "")
+        .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, "")
+        .replace(/[*_`~]/g, "")
+        .trim();
+      if (cleaned) return cleaned.slice(0, 180);
+    }
+  }
+  const firstLink = (card.links || [])[0];
+  if (firstLink) {
+    return ((firstLink.title || "").trim() || (firstLink.url || "").trim()).slice(0, 180);
+  }
+  return "Quick Thought";
+}
+
+function setTransferStatus(msg, isError = false) {
+  if (!els.transferStatusBox) return;
+  if (!msg) {
+    els.transferStatusBox.classList.add("hidden");
+    els.transferStatusBox.classList.remove("error");
+    els.transferStatusBox.textContent = "";
+    return;
+  }
+  els.transferStatusBox.textContent = msg;
+  els.transferStatusBox.classList.toggle("error", isError);
+  els.transferStatusBox.classList.remove("hidden");
+}
+
+function updateTransferTargetVisibility() {
+  if (!els.transferTargetWrap || !els.transferRelationSelect) return;
+  const isUnlinked = els.transferRelationSelect.value === "0";
+  els.transferTargetWrap.classList.toggle("hidden", isUnlinked);
+}
+
+function renderTransferTargets() {
+  if (!els.transferTargetSelect) return;
+  els.transferTargetSelect.innerHTML = "";
+  for (const tgt of transferState.targets) {
+    const opt = document.createElement("option");
+    opt.value = tgt.id;
+    let prefix = "";
+    if (tgt.source === "active") prefix = t("transfer.targetActivePrefix");
+    else if (tgt.source === "pin") prefix = t("transfer.targetPinPrefix");
+    else if (tgt.source === "home") prefix = t("transfer.targetHomePrefix");
+    else if (tgt.source === "search") prefix = t("transfer.targetSearchPrefix");
+    opt.textContent = `${prefix}${tgt.name || tgt.id}`;
+    els.transferTargetSelect.appendChild(opt);
+  }
+}
+
+function renderTransferTags() {
+  if (!els.transferTagsList) return;
+  els.transferTagsList.innerHTML = "";
+  const hasAny = transferState.tags.length > 0 || transferState.newTagNames.length > 0;
+  if (!hasAny) {
+    const empty = document.createElement("span");
+    empty.className = "transfer-search-empty";
+    empty.textContent = t("transfer.noTags");
+    els.transferTagsList.appendChild(empty);
+    return;
+  }
+
+  for (const tag of transferState.tags) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "transfer-tag-chip" + (transferState.selectedTagIds.has(tag.id) ? " selected" : "");
+    btn.textContent = tag.name || tag.id;
+    btn.addEventListener("click", () => {
+      if (transferState.selectedTagIds.has(tag.id)) {
+        transferState.selectedTagIds.delete(tag.id);
+      } else {
+        transferState.selectedTagIds.add(tag.id);
+      }
+      renderTransferTags();
+    });
+    els.transferTagsList.appendChild(btn);
+  }
+
+  for (const newName of transferState.newTagNames) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "transfer-tag-chip selected new-tag";
+    btn.textContent = `＋ ${newName} ✕`;
+    btn.addEventListener("click", () => {
+      transferState.newTagNames = transferState.newTagNames.filter((n) => n !== newName);
+      renderTransferTags();
+    });
+    els.transferTagsList.appendChild(btn);
+  }
+}
+
+function addNewTransferTagFromInput() {
+  if (!els.transferNewTagInput) return;
+  const raw = els.transferNewTagInput.value.trim();
+  if (!raw) return;
+  const existing = transferState.tags.find((tg) => (tg.name || "").trim().toLowerCase() === raw.toLowerCase());
+  if (existing) {
+    transferState.selectedTagIds.add(existing.id);
+  } else if (!transferState.newTagNames.some((n) => n.toLowerCase() === raw.toLowerCase())) {
+    transferState.newTagNames.push(raw);
+  }
+  els.transferNewTagInput.value = "";
+  renderTransferTags();
+}
+
+async function loadTransferBrainMetadata(brainId) {
+  transferState.selectedBrainId = brainId;
+  transferState.targets = [];
+  transferState.types = [];
+  transferState.tags = [];
+  transferState.selectedTagIds = new Set();
+  transferState.newTagNames = [];
+  if (els.transferTargetSearchResults) {
+    els.transferTargetSearchResults.classList.add("hidden");
+    els.transferTargetSearchResults.innerHTML = "";
+  }
+  if (els.transferTargetSearchInput) els.transferTargetSearchInput.value = "";
+
+  if (!brainId) {
+    renderTransferTargets();
+    renderTransferTags();
+    return;
+  }
+
+  const brainInfo = transferState.brains.find((b) => b.id === brainId);
+  const homeId = brainInfo?.homeThoughtId || "";
+  const qs = homeId ? `?homeThoughtId=${encodeURIComponent(homeId)}` : "";
+
+  try {
+    const meta = await apiRequest(`/api/brains/${encodeURIComponent(brainId)}/metadata${qs}`);
+    const targets = [];
+    const seen = new Set();
+
+    // 1. Active Thought from Local Desktop AppState (if open in a tab)
+    const tabs = transferState.appState?.tabs || [];
+    const matchingTab = tabs.find((tb) => tb.brainId === brainId && tb.activeThoughtId);
+    if (matchingTab) {
+      targets.push({
+        id: matchingTab.activeThoughtId,
+        name: matchingTab.activeThoughtName || "Active Thought",
+        source: "active",
+      });
+      seen.add(matchingTab.activeThoughtId);
+    } else if (
+      transferState.appState?.currentBrainId === brainId &&
+      transferState.appState?.activeThoughtId
+    ) {
+      targets.push({
+        id: transferState.appState.activeThoughtId,
+        name: transferState.appState.activeThoughtName || "Active Thought",
+        source: "active",
+      });
+      seen.add(transferState.appState.activeThoughtId);
+    }
+
+    // 2. Pinned Thoughts
+    for (const pin of meta.pins || []) {
+      if (!pin?.id || seen.has(pin.id)) continue;
+      targets.push({ id: pin.id, name: pin.name || pin.id, source: "pin" });
+      seen.add(pin.id);
+    }
+
+    // 3. Home Thought
+    if (homeId && !seen.has(homeId)) {
+      targets.push({
+        id: homeId,
+        name: meta.homeThought?.name || "Home",
+        source: "home",
+      });
+      seen.add(homeId);
+    }
+
+    transferState.targets = targets;
+    transferState.types = (meta.types || []).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    transferState.tags = (meta.tags || []).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+
+    renderTransferTargets();
+
+    if (els.transferTypeSelect) {
+      els.transferTypeSelect.innerHTML = "";
+      const noneOpt = document.createElement("option");
+      noneOpt.value = "";
+      noneOpt.textContent = t("transfer.typeNone");
+      els.transferTypeSelect.appendChild(noneOpt);
+      for (const tp of transferState.types) {
+        const opt = document.createElement("option");
+        opt.value = tp.id;
+        opt.textContent = tp.name || tp.id;
+        els.transferTypeSelect.appendChild(opt);
+      }
+    }
+    if (els.transferNewTypeInput) els.transferNewTypeInput.value = "";
+    renderTransferTags();
+  } catch (err) {
+    setTransferStatus(err.message, true);
+  }
+}
+
+async function openTransferModal(card) {
+  if (!els.transferModal || !card) return;
+  transferState.card = card;
+  transferState.submitting = false;
+
+  els.transferNameInput.value = deriveThoughtNameFromCard(card);
+  els.transferLabelInput.value = "";
+  if (els.transferNewTypeInput) els.transferNewTypeInput.value = "";
+  if (els.transferNewTagInput) els.transferNewTagInput.value = "";
+  if (els.transferTargetSearchInput) els.transferTargetSearchInput.value = "";
+  if (els.transferTargetSearchResults) {
+    els.transferTargetSearchResults.classList.add("hidden");
+    els.transferTargetSearchResults.innerHTML = "";
+  }
+
+  // Restore saved preferences
+  try {
+    const savedRel = localStorage.getItem("fiveq_transfer_relation");
+    if (savedRel && ["0", "1", "2", "3", "4"].includes(savedRel)) {
+      els.transferRelationSelect.value = savedRel;
+    } else {
+      els.transferRelationSelect.value = "1";
+    }
+    const savedDel = localStorage.getItem("fiveq_transfer_delete_after");
+    els.transferDeleteAfterCheck.checked = savedDel === null ? true : savedDel === "1";
+    const savedAct = localStorage.getItem("fiveq_transfer_activate_after");
+    els.transferActivateAfterCheck.checked = savedAct === null ? true : savedAct === "1";
+  } catch (_) {}
+
+  updateTransferTargetVisibility();
+
+  // Build summary line
+  const parts = [];
+  if ((card.markdown || "").trim()) parts.push(t("transfer.summaryNote"));
+  const linkCount = (card.links || []).length;
+  if (linkCount > 0) parts.push(t("transfer.summaryLinks", { count: linkCount }));
+  const fileCount = (card.files || []).length + (card.attachedImages || []).length + (card.otherFiles || []).length;
+  const uniqueFileCount = (card.files || []).length || ((card.attachedImages || []).length + (card.otherFiles || []).length);
+  if (uniqueFileCount > 0) parts.push(t("transfer.summaryFiles", { count: uniqueFileCount }));
+  els.transferSummaryLine.textContent = parts.length ? `${t("transfer.summaryPrefix")}${parts.join(" · ")}` : "";
+
+  els.submitTransferBtn.disabled = false;
+  els.submitTransferBtn.textContent = t("transfer.submitBtn");
+  setTransferStatus(t("transfer.loadingBrains"), false);
+  els.transferModal.classList.remove("hidden");
+  setTimeout(() => {
+    els.transferNameInput.focus();
+    els.transferNameInput.select();
+  }, 40);
+
+  try {
+    const data = await apiRequest("/api/brains");
+    transferState.brains = (data.brains || []).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    transferState.appState = data.appState || null;
+    transferState.isLocal = Boolean(data.isLocal);
+
+    if (els.transferActivateAfterWrap) {
+      els.transferActivateAfterWrap.classList.toggle("hidden", !transferState.isLocal);
+    }
+
+    els.transferBrainSelect.innerHTML = "";
+    if (!transferState.brains.length) {
+      setTransferStatus(t("transfer.noBrains"), true);
+      return;
+    }
+    setTransferStatus("");
+
+    for (const b of transferState.brains) {
+      const opt = document.createElement("option");
+      opt.value = b.id;
+      opt.textContent = b.name || b.id;
+      els.transferBrainSelect.appendChild(opt);
+    }
+
+    let preferredBrain = "";
+    try {
+      preferredBrain = localStorage.getItem("fiveq_transfer_brain_id") || "";
+    } catch (_) {}
+    if (!preferredBrain || !transferState.brains.some((b) => b.id === preferredBrain)) {
+      if (
+        transferState.appState?.currentBrainId &&
+        transferState.brains.some((b) => b.id === transferState.appState.currentBrainId)
+      ) {
+        preferredBrain = transferState.appState.currentBrainId;
+      } else {
+        preferredBrain = transferState.brains[0].id;
+      }
+    }
+
+    els.transferBrainSelect.value = preferredBrain;
+    await loadTransferBrainMetadata(preferredBrain);
+  } catch (err) {
+    setTransferStatus(err.message, true);
+  }
+}
+
+function closeTransferModal() {
+  if (!els.transferModal) return;
+  els.transferModal.classList.add("hidden");
+  transferState.card = null;
+  clearTimeout(transferState.searchTimer);
+}
+
+if (els.closeTransferBtn) {
+  els.closeTransferBtn.addEventListener("click", closeTransferModal);
+}
+if (els.cancelTransferBtn) {
+  els.cancelTransferBtn.addEventListener("click", closeTransferModal);
+}
+if (els.transferModal) {
+  els.transferModal.addEventListener("click", (e) => {
+    if (e.target === els.transferModal) closeTransferModal();
+  });
+}
+if (els.transferBrainSelect) {
+  els.transferBrainSelect.addEventListener("change", () => {
+    const bid = els.transferBrainSelect.value;
+    try {
+      localStorage.setItem("fiveq_transfer_brain_id", bid);
+    } catch (_) {}
+    loadTransferBrainMetadata(bid);
+  });
+}
+if (els.transferRelationSelect) {
+  els.transferRelationSelect.addEventListener("change", () => {
+    try {
+      localStorage.setItem("fiveq_transfer_relation", els.transferRelationSelect.value);
+    } catch (_) {}
+    updateTransferTargetVisibility();
+  });
+}
+if (els.transferDeleteAfterCheck) {
+  els.transferDeleteAfterCheck.addEventListener("change", () => {
+    try {
+      localStorage.setItem("fiveq_transfer_delete_after", els.transferDeleteAfterCheck.checked ? "1" : "0");
+    } catch (_) {}
+  });
+}
+if (els.transferActivateAfterCheck) {
+  els.transferActivateAfterCheck.addEventListener("change", () => {
+    try {
+      localStorage.setItem("fiveq_transfer_activate_after", els.transferActivateAfterCheck.checked ? "1" : "0");
+    } catch (_) {}
+  });
+}
+if (els.transferAddTagBtn) {
+  els.transferAddTagBtn.addEventListener("click", addNewTransferTagFromInput);
+}
+if (els.transferNewTagInput) {
+  els.transferNewTagInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addNewTransferTagFromInput();
+    }
+  });
+}
+if (els.transferTargetSearchInput) {
+  els.transferTargetSearchInput.addEventListener("input", () => {
+    clearTimeout(transferState.searchTimer);
+    const q = els.transferTargetSearchInput.value.trim();
+    if (q.length < 2 || !transferState.selectedBrainId) {
+      els.transferTargetSearchResults.classList.add("hidden");
+      els.transferTargetSearchResults.innerHTML = "";
+      return;
+    }
+    els.transferTargetSearchResults.innerHTML = `<div class="transfer-search-empty">${escapeHtml(t("transfer.searching"))}</div>`;
+    els.transferTargetSearchResults.classList.remove("hidden");
+
+    transferState.searchTimer = setTimeout(async () => {
+      try {
+        const res = await apiRequest(
+          `/api/brains/${encodeURIComponent(transferState.selectedBrainId)}/search?q=${encodeURIComponent(q)}`
+        );
+        const items = res.results || [];
+        els.transferTargetSearchResults.innerHTML = "";
+        if (!items.length) {
+          els.transferTargetSearchResults.innerHTML = `<div class="transfer-search-empty">${escapeHtml(t("transfer.noSearchResults"))}</div>`;
+          return;
+        }
+        for (const item of items) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "transfer-search-item";
+          const nameSpan = document.createElement("span");
+          nameSpan.textContent = item.name || item.id;
+          btn.appendChild(nameSpan);
+          if (item.label) {
+            const lblSpan = document.createElement("span");
+            lblSpan.className = "transfer-search-item-label";
+            lblSpan.textContent = item.label;
+            btn.appendChild(lblSpan);
+          }
+          btn.addEventListener("click", () => {
+            if (!transferState.targets.some((tItem) => tItem.id === item.id)) {
+              transferState.targets.unshift({ id: item.id, name: item.name || item.id, source: "search" });
+              renderTransferTargets();
+            }
+            els.transferTargetSelect.value = item.id;
+            els.transferTargetSearchInput.value = "";
+            els.transferTargetSearchResults.classList.add("hidden");
+          });
+          els.transferTargetSearchResults.appendChild(btn);
+        }
+      } catch (err) {
+        els.transferTargetSearchResults.innerHTML = `<div class="transfer-search-empty">${escapeHtml(err.message)}</div>`;
+      }
+    }, 260);
+  });
+}
+if (els.transferForm) {
+  els.transferForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (transferState.submitting || !transferState.card) return;
+
+    const name = els.transferNameInput.value.trim();
+    const brainId = els.transferBrainSelect.value;
+    const relation = parseInt(els.transferRelationSelect.value, 10);
+    const targetThoughtId = relation === 0 ? "" : els.transferTargetSelect.value;
+
+    if (!name) {
+      setTransferStatus(t("transfer.errorNoName"), true);
+      els.transferNameInput.focus();
+      return;
+    }
+    if (!brainId) {
+      setTransferStatus(t("transfer.errorNoBrain"), true);
+      return;
+    }
+    if (relation !== 0 && !targetThoughtId) {
+      setTransferStatus(t("transfer.errorNoTarget"), true);
+      return;
+    }
+
+    transferState.submitting = true;
+    els.submitTransferBtn.disabled = true;
+    els.submitTransferBtn.textContent = t("transfer.submitting");
+    setTransferStatus("");
+
+    try {
+      const payload = {
+        quickThoughtId: transferState.card.id,
+        brainId,
+        targetThoughtId: targetThoughtId || null,
+        relation,
+        name,
+        label: els.transferLabelInput.value.trim(),
+        typeId: els.transferTypeSelect.value || null,
+        newTypeName: els.transferNewTypeInput.value.trim() || null,
+        tagIds: Array.from(transferState.selectedTagIds),
+        newTagNames: transferState.newTagNames,
+        deleteAfter: els.transferDeleteAfterCheck.checked,
+        activateAfter: transferState.isLocal && els.transferActivateAfterCheck.checked,
+      };
+
+      const res = await apiRequest("/api/brains/transfer", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+
+      closeTransferModal();
+      const warnings = res.warnings || [];
+      if (warnings.length > 0) {
+        showToast(t("transfer.successWithWarnings", { warnings: warnings.join("; ") }), true);
+      } else if (res.deletedQuickThought) {
+        showToast(t("transfer.successMoved", { name: res.thoughtName || name }));
+      } else {
+        showToast(t("transfer.successCopied", { name: res.thoughtName || name }));
+      }
+
+      if (res.deletedQuickThought) {
+        if (syncChannel) syncChannel.postMessage({ type: "thoughts-changed" });
+        await loadThoughts(true);
+      }
+    } catch (err) {
+      setTransferStatus(err.message, true);
+    } finally {
+      transferState.submitting = false;
+      els.submitTransferBtn.disabled = false;
+      els.submitTransferBtn.textContent = t("transfer.submitBtn");
+    }
+  });
+}

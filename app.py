@@ -797,6 +797,360 @@ def update_quick_thought(
 
 
 # ---------------------------------------------------------------------------
+# Transfer Quick Thought to Brain (Local & Cloud API v2)
+# ---------------------------------------------------------------------------
+
+
+def build_single_file_multipart(
+    file_name: str,
+    content_type: str,
+    data: bytes,
+    field_name: str = "file",
+) -> tuple[bytes, str]:
+    """Build a multipart/form-data body for POST /api/v2/attachments/{brainId}/{thoughtId}/file."""
+    boundary = f"----FiveQBrainUpload{uuid.uuid4().hex}"
+    fname = (file_name or "attachment.bin").replace('"', "_")
+    ctype = content_type or mimetypes.guess_type(fname)[0] or "application/octet-stream"
+    chunks = [
+        f"--{boundary}\r\n".encode("utf-8"),
+        f'Content-Disposition: form-data; name="{field_name}"; filename="{fname}"\r\n'.encode("utf-8"),
+        f"Content-Type: {ctype}\r\n\r\n".encode("utf-8"),
+        data or b"",
+        b"\r\n",
+        f"--{boundary}--\r\n".encode("utf-8"),
+    ]
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def _thebrain_json(
+    method: str,
+    path: str,
+    payload: Optional[dict] = None,
+    timeout: float = 20.0,
+):
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    ct = "application/json" if payload is not None else None
+    raw, _ = thebrain_request(method, path, body=body, content_type=ct, timeout=timeout)
+    if not raw or not raw.strip():
+        return None
+    return json.loads(raw.decode("utf-8"))
+
+
+def fetch_brains_and_app_state() -> dict:
+    """List accessible Brains and, when Local API is reachable, current desktop AppState."""
+    brains = _thebrain_json("GET", "/api/v2/brains", timeout=15.0) or []
+    app_state = None
+    if CONFIG.connection_mode != "cloud" and CONFIG.api_key:
+        try:
+            raw, _ = _single_target_request("local", "GET", "/api/app/state", timeout=2.0)
+            if raw and raw.strip():
+                app_state = json.loads(raw.decode("utf-8"))
+        except Exception:
+            app_state = None
+    return {
+        "brains": brains,
+        "appState": app_state,
+        "activeBackend": CONFIG.active_backend,
+        "isLocal": CONFIG.active_backend == "local" or app_state is not None,
+    }
+
+
+def fetch_brain_metadata(brain_id: str, home_thought_id: str = "") -> dict:
+    """Fetch pinned thoughts, types, tags, and optional home thought for a Brain."""
+    bid = urllib.parse.quote(brain_id, safe="")
+
+    def _safe_get(subpath: str):
+        try:
+            return _thebrain_json("GET", subpath, timeout=15.0)
+        except Exception:
+            return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        f_pins = pool.submit(_safe_get, f"/api/v2/thoughts/{bid}/pins")
+        f_types = pool.submit(_safe_get, f"/api/v2/thoughts/{bid}/types")
+        f_tags = pool.submit(_safe_get, f"/api/v2/thoughts/{bid}/tags")
+        f_home = (
+            pool.submit(_safe_get, f"/api/v2/thoughts/{bid}/{urllib.parse.quote(home_thought_id, safe='')}")
+            if home_thought_id
+            else None
+        )
+        pins = f_pins.result() or []
+        types = f_types.result() or []
+        tags = f_tags.result() or []
+        home_thought = f_home.result() if f_home else None
+
+    return {
+        "brainId": brain_id,
+        "pins": pins,
+        "types": types,
+        "tags": tags,
+        "homeThought": home_thought,
+    }
+
+
+def search_brain_thoughts(brain_id: str, query_text: str, max_results: int = 15) -> list[dict]:
+    """Search thoughts by name in a specific Brain."""
+    q = (query_text or "").strip()
+    if not q:
+        return []
+    bid = urllib.parse.quote(brain_id, safe="")
+    qs = urllib.parse.urlencode(
+        {
+            "queryText": q,
+            "maxResults": max(1, min(int(max_results), 30)),
+            "onlySearchThoughtNames": "true",
+        }
+    )
+    raw = _thebrain_json("GET", f"/api/v2/search/{bid}?{qs}", timeout=15.0) or []
+    seen = set()
+    results = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        st = item.get("sourceThought") or {}
+        tid = st.get("id")
+        if not tid or tid in seen:
+            continue
+        # Only normal/event thoughts (skip system/type/tag if kind present and not 1/3)
+        kind = st.get("kind")
+        if kind is not None and kind not in (1, 3):
+            continue
+        seen.add(tid)
+        results.append(
+            {
+                "id": tid,
+                "name": st.get("name") or item.get("name") or "",
+                "label": st.get("label") or "",
+            }
+        )
+    return results
+
+
+def activate_thought_locally(brain_id: str, thought_id: str) -> bool:
+    """Activate a Thought in TheBrain Desktop via Local API (best-effort)."""
+    if CONFIG.connection_mode == "cloud" or not CONFIG.api_key:
+        return False
+    try:
+        bid = urllib.parse.quote(brain_id, safe="")
+        tid = urllib.parse.quote(thought_id, safe="")
+        _single_target_request("local", "POST", f"/api/app/brain/{bid}/thought/{tid}/activate", timeout=2.5)
+        return True
+    except Exception:
+        return False
+
+
+def transfer_quick_thought_to_brain(payload: dict) -> dict:
+    """Transfer a Quick Thought (title, label, markdown, links, attachments, type, tags) into a Brain."""
+    qt_id = str(payload.get("quickThoughtId") or "").strip()
+    brain_id = str(payload.get("brainId") or "").strip()
+    target_thought_id = str(payload.get("targetThoughtId") or "").strip()
+    name = str(payload.get("name") or "").strip()
+    label = str(payload.get("label") or "").strip()
+    type_id = str(payload.get("typeId") or "").strip() or None
+    new_type_name = str(payload.get("newTypeName") or "").strip()
+    tag_ids = [str(t).strip() for t in (payload.get("tagIds") or []) if str(t).strip()]
+    new_tag_names = [str(t).strip() for t in (payload.get("newTagNames") or []) if str(t).strip()]
+    delete_after = bool(payload.get("deleteAfter", True))
+    activate_after = bool(payload.get("activateAfter", True))
+    try:
+        relation = int(payload.get("relation", 1))
+    except (TypeError, ValueError):
+        relation = 1
+
+    if not qt_id:
+        raise TheBrainApiError(400, "quickThoughtId fehlt.")
+    if not brain_id:
+        raise TheBrainApiError(400, "Kein Ziel-Brain ausgewählt.")
+    if not name:
+        raise TheBrainApiError(400, "Thought-Name darf nicht leer sein.")
+    if relation in (1, 2, 3, 4) and not target_thought_id:
+        raise TheBrainApiError(400, "Bitte einen Ziel-Thought auswählen oder 'Unverknüpft' wählen.")
+
+    bid = urllib.parse.quote(brain_id, safe="")
+    qt = fetch_single_thought(qt_id)
+    warnings = []
+
+    # 1. Resolve or create Thought Type
+    effective_type_id = type_id
+    if not effective_type_id and new_type_name:
+        try:
+            existing_types = _thebrain_json("GET", f"/api/v2/thoughts/{bid}/types", timeout=15.0) or []
+            match = next(
+                (t for t in existing_types if (t.get("name") or "").strip().lower() == new_type_name.lower()),
+                None,
+            )
+            if match:
+                effective_type_id = match.get("id")
+            else:
+                created_type = _thebrain_json(
+                    "POST",
+                    f"/api/v2/thoughts/{bid}",
+                    {"name": new_type_name, "kind": 2, "acType": 0},
+                    timeout=15.0,
+                )
+                effective_type_id = (created_type or {}).get("id")
+        except Exception as exc:
+            warnings.append(f"Type '{new_type_name}' konnte nicht angelegt werden: {exc}")
+
+    # 2. Resolve or create Tags
+    final_tag_ids = list(dict.fromkeys(tag_ids))
+    if new_tag_names:
+        try:
+            existing_tags = _thebrain_json("GET", f"/api/v2/thoughts/{bid}/tags", timeout=15.0) or []
+            for raw_tag in new_tag_names:
+                match = next(
+                    (t for t in existing_tags if (t.get("name") or "").strip().lower() == raw_tag.lower()),
+                    None,
+                )
+                if match and match.get("id"):
+                    if match["id"] not in final_tag_ids:
+                        final_tag_ids.append(match["id"])
+                else:
+                    created_tag = _thebrain_json(
+                        "POST",
+                        f"/api/v2/thoughts/{bid}",
+                        {"name": raw_tag, "kind": 4, "acType": 0},
+                        timeout=15.0,
+                    )
+                    if created_tag and created_tag.get("id"):
+                        final_tag_ids.append(created_tag["id"])
+        except Exception as exc:
+            warnings.append(f"Tags konnten nicht vollständig angelegt werden: {exc}")
+
+    # 3. Create Thought in Brain
+    create_body = {
+        "name": name,
+        "label": label if label else None,
+        "kind": 1,
+        "acType": 0,
+        "typeId": effective_type_id,
+    }
+    if relation in (1, 2, 3, 4) and target_thought_id:
+        create_body["sourceThoughtId"] = target_thought_id
+        create_body["relation"] = relation
+
+    created = _thebrain_json("POST", f"/api/v2/thoughts/{bid}", create_body, timeout=20.0) or {}
+    new_thought_id = created.get("id")
+    if not new_thought_id:
+        raise TheBrainApiError(500, "TheBrain API hat keine Thought-ID zurückgegeben.")
+    ntid = urllib.parse.quote(new_thought_id, safe="")
+
+    # 4. Write Markdown Note (if any)
+    markdown = (qt.get("markdown") or "").strip()
+    if markdown:
+        try:
+            _thebrain_json(
+                "POST",
+                f"/api/v2/notes/{bid}/{ntid}/update",
+                {"markdown": qt.get("markdown") or ""},
+                timeout=25.0,
+            )
+        except Exception as exc:
+            warnings.append(f"Notiz konnte nicht übertragen werden: {exc}")
+
+    # 5. Attach Links
+    for link in qt.get("links") or []:
+        url = (link.get("url") or "").strip()
+        if not url:
+            continue
+        link_name = (link.get("title") or "").strip() or url
+        params = urllib.parse.urlencode({"url": url, "name": link_name})
+        try:
+            thebrain_request("POST", f"/api/v2/attachments/{bid}/{ntid}/url?{params}", timeout=20.0)
+        except TheBrainApiError as api_err:
+            if api_err.status != 409:
+                warnings.append(f"Link '{url}' konnte nicht angehängt werden: {api_err.message}")
+        except Exception as exc:
+            warnings.append(f"Link '{url}' konnte nicht angehängt werden: {exc}")
+
+    # 6. Transfer File Attachments (and non-data-URI inline images)
+    uploaded_names = set()
+    for f in qt.get("files") or []:
+        fid = f.get("id") or ""
+        fname = f.get("name") or "attachment.bin"
+        if not fid:
+            continue
+        try:
+            raw_bytes, ct = thebrain_request(
+                "GET",
+                f"/api/v2/quick-thoughts/{urllib.parse.quote(qt_id)}/files/{urllib.parse.quote(fid)}",
+                timeout=30.0,
+            )
+            mp_body, mp_ct = build_single_file_multipart(fname, f.get("contentType") or ct, raw_bytes)
+            thebrain_request(
+                "POST",
+                f"/api/v2/attachments/{bid}/{ntid}/file",
+                body=mp_body,
+                content_type=mp_ct,
+                timeout=60.0,
+            )
+            uploaded_names.add(fname)
+        except Exception as exc:
+            warnings.append(f"Anhang '{fname}' konnte nicht übertragen werden: {exc}")
+
+    for img in qt.get("inlineImages") or []:
+        if img.get("isDataUri") or img.get("isExternal"):
+            continue
+        fname = img.get("name") or ""
+        if not fname or fname in uploaded_names:
+            continue
+        try:
+            raw_bytes, ct = thebrain_request(
+                "GET",
+                f"/api/v2/quick-thoughts/{urllib.parse.quote(qt_id)}/images/{urllib.parse.quote(fname)}",
+                timeout=30.0,
+            )
+            mp_body, mp_ct = build_single_file_multipart(fname, ct, raw_bytes)
+            thebrain_request(
+                "POST",
+                f"/api/v2/attachments/{bid}/{ntid}/file",
+                body=mp_body,
+                content_type=mp_ct,
+                timeout=60.0,
+            )
+            uploaded_names.add(fname)
+        except Exception as exc:
+            warnings.append(f"Inline-Grafik '{fname}' konnte nicht übertragen werden: {exc}")
+
+    # 7. Link Tags
+    for tag_id in final_tag_ids:
+        try:
+            _thebrain_json(
+                "POST",
+                f"/api/v2/links/{bid}",
+                {"thoughtIdA": tag_id, "thoughtIdB": new_thought_id, "relation": 1},
+                timeout=15.0,
+            )
+        except Exception as exc:
+            warnings.append(f"Tag konnte nicht verknüpft werden: {exc}")
+
+    # 8. Optionally delete Quick Thought
+    deleted_qt = False
+    if delete_after:
+        try:
+            thebrain_request("DELETE", f"/api/v2/quick-thoughts/{urllib.parse.quote(qt_id)}", timeout=15.0)
+            _cache_delete_thought(qt_id)
+            deleted_qt = True
+        except Exception as exc:
+            warnings.append(f"Quick Thought konnte nach Übertragung nicht gelöscht werden: {exc}")
+
+    # 9. Optionally activate in TheBrain Desktop (local API only)
+    activated = False
+    if activate_after:
+        activated = activate_thought_locally(brain_id, new_thought_id)
+
+    return {
+        "ok": True,
+        "brainId": brain_id,
+        "thoughtId": new_thought_id,
+        "thoughtName": name,
+        "deletedQuickThought": deleted_qt,
+        "activated": activated,
+        "warnings": warnings,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Local Autosave Draft Store (with 24h Trash retention)
 # ---------------------------------------------------------------------------
 
@@ -1538,6 +1892,25 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
                 self.wfile.write(raw)
                 return
 
+            if path == "/api/brains":
+                data = fetch_brains_and_app_state()
+                self._send_json(HTTPStatus.OK, data)
+                return
+
+            if path.startswith("/api/brains/"):
+                sub = path.split("/api/brains/", 1)[1].strip("/")
+                parts = [urllib.parse.unquote(p) for p in sub.split("/") if p]
+                if len(parts) == 2 and parts[1] == "metadata":
+                    home_id = qs.get("homeThoughtId", [""])[0]
+                    data = fetch_brain_metadata(parts[0], home_thought_id=home_id)
+                    self._send_json(HTTPStatus.OK, data)
+                    return
+                if len(parts) == 2 and parts[1] == "search":
+                    q = qs.get("q", [""])[0]
+                    results = search_brain_thoughts(parts[0], q)
+                    self._send_json(HTTPStatus.OK, {"results": results})
+                    return
+
             if path == "/api/share/qr":
                 key = qs.get("key", [""])[0] or CONFIG.cloud_api_key or CONFIG.api_key
                 if not key:
@@ -1725,6 +2098,19 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Draft not found"})
                         return
                     self._send_json(HTTPStatus.OK, res)
+                    return
+
+            if path == "/api/brains/transfer":
+                result = transfer_quick_thought_to_brain(body)
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            if path.startswith("/api/brains/"):
+                sub = path.split("/api/brains/", 1)[1].strip("/")
+                parts = [urllib.parse.unquote(p) for p in sub.split("/") if p]
+                if len(parts) == 3 and parts[1] == "activate":
+                    ok = activate_thought_locally(parts[0], parts[2])
+                    self._send_json(HTTPStatus.OK, {"ok": ok})
                     return
 
             if path == "/api/clipboard/text":
