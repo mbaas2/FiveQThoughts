@@ -1525,6 +1525,59 @@ class DraftStore:
             self._write_raw_unlocked(draft_id, data)
             return self._public_summary(data)
 
+    def backup_deleted_thought(self, dto: dict, raw_attachments: Optional[list[dict]] = None) -> dict:
+        """Save a deleted Quick Thought into the 24h trash so it can be restored."""
+        with self._lock:
+            self.purge_expired_unlocked()
+            thought_id = (dto.get("id") or "").strip() or uuid.uuid4().hex[:12]
+            draft_id = _sanitize_draft_id(f"del_{thought_id[:48]}_{uuid.uuid4().hex[:6]}")
+            now_iso = _utc_now_iso()
+
+            fdir = self._files_dir(draft_id)
+            persisted_atts = []
+            for idx, att in enumerate(raw_attachments or []):
+                raw_bytes = att.get("bytes")
+                if not isinstance(raw_bytes, (bytes, bytearray)):
+                    continue
+                att_id = _sanitize_draft_id(f"att_{idx}_{uuid.uuid4().hex[:6]}")
+                fname = f"{att_id}.bin"
+                fdir.mkdir(parents=True, exist_ok=True)
+                (fdir / fname).write_bytes(bytes(raw_bytes))
+                persisted_atts.append({
+                    "id": att_id,
+                    "name": att.get("name") or "file",
+                    "contentType": att.get("contentType") or "application/octet-stream",
+                    "byteLength": len(raw_bytes),
+                    "fileName": fname,
+                })
+
+            markdown = dto.get("markdown") or dto.get("noteText") or ""
+            links = dto.get("links") or []
+            title = (dto.get("title") or "").strip()
+            if not title and markdown.strip():
+                first_line = next((l.strip() for l in markdown.splitlines() if l.strip()), "")
+                title = re.sub(r"^#+\s*", "", first_line)[:80]
+
+            record = {
+                "id": draft_id,
+                "kind": "deleted_thought",
+                "thoughtId": thought_id,
+                "status": "deleted",
+                "title": title,
+                "markdown": markdown,
+                "links": links,
+                "deletedFileIds": [],
+                "stagedAttachments": persisted_atts,
+                "baseMarkdown": None,
+                "baseModifiedAt": dto.get("modifiedAt") or dto.get("capturedAt") or None,
+                "lastError": None,
+                "createdAt": now_iso,
+                "updatedAt": now_iso,
+                "deletedAt": now_iso,
+            }
+            self._write_raw_unlocked(draft_id, record)
+            return self._public_summary(record)
+
     def restore_draft(self, draft_id: str) -> Optional[dict]:
         with self._lock:
             self.purge_expired_unlocked()
@@ -2093,6 +2146,23 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.OK, res)
                     return
                 if len(parts) == 2 and parts[1] == "restore":
+                    full_draft = DRAFT_STORE.get_draft(parts[0], include_data_urls=True)
+                    if not full_draft:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Draft not found"})
+                        return
+                    if full_draft.get("kind") == "deleted_thought":
+                        created_dto = create_quick_thought(
+                            markdown=full_draft.get("markdown") or "",
+                            links=full_draft.get("links") or [],
+                            attachments=full_draft.get("stagedAttachments") or [],
+                        )
+                        _cache_put_thought(created_dto)
+                        DRAFT_STORE.delete_permanent(parts[0])
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {"ok": True, "restoredKind": "deleted_thought", "thought": created_dto},
+                        )
+                        return
                     res = DRAFT_STORE.restore_draft(parts[0])
                     if not res:
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Draft not found"})
@@ -2206,9 +2276,41 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
         try:
             if path.startswith("/api/thoughts/"):
                 thought_id = urllib.parse.unquote(path.split("/api/thoughts/", 1)[1].strip("/"))
+                trashed_backup = None
+                try:
+                    dto = fetch_single_thought(thought_id)
+                    raw_atts = []
+                    for f in dto.get("files") or []:
+                        fid = f.get("id")
+                        if not fid:
+                            continue
+                        try:
+                            f_bytes, upstream_ct = thebrain_request(
+                                "GET",
+                                f"/api/v2/quick-thoughts/{urllib.parse.quote(thought_id)}/files/{urllib.parse.quote(fid)}",
+                                timeout=20.0,
+                            )
+                            raw_atts.append({
+                                "name": f.get("name") or "file",
+                                "contentType": f.get("contentType") or upstream_ct or "application/octet-stream",
+                                "bytes": f_bytes,
+                            })
+                        except Exception:
+                            pass
+                    trashed_backup = DRAFT_STORE.backup_deleted_thought(dto, raw_atts)
+                except Exception:
+                    trashed_backup = None
+
                 thebrain_request("DELETE", f"/api/v2/quick-thoughts/{urllib.parse.quote(thought_id)}")
                 invalidate_thought_cache(thought_id)
-                self._send_json(HTTPStatus.OK, {"ok": True, "deletedId": thought_id})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "deletedId": thought_id,
+                        "trashedDraftId": trashed_backup["id"] if trashed_backup else None,
+                    },
+                )
                 return
 
             if path.startswith("/api/drafts/"):

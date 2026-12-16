@@ -425,7 +425,7 @@ function applyStaticTranslations() {
   if (els.emptyTrashBtn) els.emptyTrashBtn.textContent = t("drafts.trashEmptyBtn");
   if (els.closeTrashFooterBtn) els.closeTrashFooterBtn.textContent = t("drafts.trashCloseBtn");
   if (els.closeTrashBtn) els.closeTrashBtn.setAttribute("aria-label", t("editor.closeAria"));
-  if (els.transferModalTitle) els.transferModalTitle.textContent = t("transfer.title");
+  if (els.transferModalTitle) setBrainIconLabel(els.transferModalTitle, t("transfer.title"));
   if (els.closeTransferBtn) els.closeTransferBtn.setAttribute("aria-label", t("editor.closeAria"));
   if (els.transferNameLabel) els.transferNameLabel.textContent = t("transfer.nameLabel");
   if (els.transferNameInput) els.transferNameInput.placeholder = t("transfer.namePlaceholder");
@@ -448,7 +448,7 @@ function applyStaticTranslations() {
   if (els.transferActivateAfterText) els.transferActivateAfterText.textContent = t("transfer.activateAfterLabel");
   if (els.cancelTransferBtn) els.cancelTransferBtn.textContent = t("transfer.cancelBtn");
   if (els.submitTransferBtn && !els.submitTransferBtn.disabled) {
-    els.submitTransferBtn.textContent = t("transfer.submitBtn");
+    setBrainIconLabel(els.submitTransferBtn, t("transfer.submitBtn"));
   }
   if (els.deleteEditorBtn) {
     els.deleteEditorBtn.textContent = t("cards.deleteBtn");
@@ -934,6 +934,7 @@ async function deleteThoughtAction(thoughtId) {
     }
 
     if (IS_STANDALONE_EDITOR) {
+      if (syncChannel) syncChannel.postMessage({ type: "drafts-changed" });
       return true;
     }
 
@@ -941,6 +942,7 @@ async function deleteThoughtAction(thoughtId) {
     state.allSummaries = state.allSummaries.filter((s) => s.id !== thoughtId);
     state.totalCount = Math.max(0, state.totalCount - 1);
     state.confirmingDeleteId = null;
+    await loadDrafts();
 
     recomputeFilteredSummaries(false);
     await loadCurrentPageCards();
@@ -1402,12 +1404,19 @@ async function restoreDraftById(draftId) {
   if (!draftId) return;
   try {
     const resp = await fetch(`/api/drafts/${encodeURIComponent(draftId)}/restore`, { method: "POST" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
     if (syncChannel) syncChannel.postMessage({ type: "drafts-changed" });
     await loadDrafts();
-    renderCards();
-    renderTrashList();
-    showToast(t("drafts.toastDraftRestored"));
+    if (data.restoredKind === "deleted_thought") {
+      await loadThoughts(false);
+      renderTrashList();
+      showToast(t("drafts.toastThoughtRestored"));
+    } else {
+      renderCards();
+      renderTrashList();
+      showToast(t("drafts.toastDraftRestored"));
+    }
   } catch (err) {
     showToast(t("toasts.genericError", { error: err.message }), true);
   }
@@ -1575,7 +1584,12 @@ function renderTrashList() {
   items.forEach((d) => {
     const row = document.createElement("div");
     row.className = "trash-item";
-    const kindText = d.kind === "edit" ? t("drafts.trashKindEdit") : t("drafts.trashKindNew");
+    const kindText =
+      d.kind === "deleted_thought"
+        ? t("drafts.trashKindDeletedThought")
+        : d.kind === "edit"
+          ? t("drafts.trashKindEdit")
+          : t("drafts.trashKindNew");
     const expiresText = t("drafts.trashExpiresIn", { remaining: formatRemainingTrashTime(d.expiresAt) });
     const preview = (d.markdown || "").trim() || d.title || (d.links && d.links[0]?.url) || t("cards.noNoteText");
 
@@ -2487,7 +2501,7 @@ function renderCards() {
     const transferBtn = document.createElement("button");
     transferBtn.type = "button";
     transferBtn.className = "btn btn-secondary btn-sm";
-    transferBtn.textContent = t("cards.transferBtn");
+    setBrainIconLabel(transferBtn, t("cards.transferBtn"));
     transferBtn.title = t("cards.transferBtnTitle");
     transferBtn.addEventListener("click", () => openTransferModal(card));
     leftActions.appendChild(transferBtn);
@@ -5198,6 +5212,18 @@ if (window.ResizeObserver && els.cardsContainer && !IS_STANDALONE_EDITOR) {
 
 /* --- Transfer Quick Thought to Brain --- */
 
+function setBrainIconLabel(el, text) {
+  if (!el) return;
+  const iconSvg =
+    '<svg class="brain-transfer-icon" viewBox="0 0 34 22" fill="none" aria-hidden="true">' +
+    '<path d="M1.5 8.4H6.8V5.3L12.3 11L6.8 16.7V13.6H1.5Z" fill="currentColor"/>' +
+    '<rect x="13" y="1" width="20" height="20" rx="5" fill="#071d54" stroke="rgba(255,255,255,0.22)" stroke-width="0.9"/>' +
+    '<rect x="15.3" y="8.9" width="4.2" height="4.2" rx="2.1" stroke="#ffffff" stroke-width="1.5"/>' +
+    '<path d="M25.2 6.2A2 2 0 1 0 23.2 8.2Q26.2 11 23.2 13.8A2 2 0 1 0 25.2 15.8Q25.2 13 28.2 13A2 2 0 1 0 28.2 9Q25.2 9 25.2 6.2Z" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>' +
+    "</svg>";
+  el.innerHTML = `${iconSvg}<span>${escapeHtml(text)}</span>`;
+}
+
 async function apiRequest(url, options = {}) {
   const fetchOpts = { ...options };
   if (fetchOpts.body && !(fetchOpts.body instanceof FormData)) {
@@ -5519,7 +5545,7 @@ async function openTransferModal(card) {
   els.transferSummaryLine.textContent = parts.length ? `${t("transfer.summaryPrefix")}${parts.join(" · ")}` : "";
 
   els.submitTransferBtn.disabled = false;
-  els.submitTransferBtn.textContent = t("transfer.submitBtn");
+  setBrainIconLabel(els.submitTransferBtn, t("transfer.submitBtn"));
   setTransferStatus(t("transfer.loadingBrains"), false);
   els.transferModal.classList.remove("hidden");
   setTimeout(() => {
@@ -5762,7 +5788,7 @@ if (els.transferForm) {
     } finally {
       transferState.submitting = false;
       els.submitTransferBtn.disabled = false;
-      els.submitTransferBtn.textContent = t("transfer.submitBtn");
+      setBrainIconLabel(els.submitTransferBtn, t("transfer.submitBtn"));
     }
   });
 }
