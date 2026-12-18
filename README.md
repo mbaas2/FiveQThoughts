@@ -9,10 +9,13 @@
 
 ## Deutsch
 
-- Die 5 (bis 20) neuesten Quick Thoughts als Kacheln, automatisch aktuell (Live-Sync)
+*Vielleicht die App mit dem unpassendsten Namen:* Meine ursprüngliche Idee war ganz bescheiden – einfach nur die fünf neuesten Quick Thoughts sichtbar machen (daher „FiveQ“). Und dann merkte ich: Da geht ja noch so viel mehr…
+
+- Beliebig viele Quick Thoughts mit frei wählbarer Kachelzahl, Seitennavigation, Suche & Filtern, automatisch aktuell (Live-Sync)
 - Neue Gedanken mit Text, Links und Bildern aus der Zwischenablage anlegen (Taste `N`)
-- Text oder Grafik mit einem Klick kopieren, bearbeiten, löschen
-- Globaler Shortcut `⌃⌥Q` (Mac) / `Strg+Alt+Q` (Windows)
+- Vollständiger TheBrain-Markdown-Editor mit Autosave, Diff-Viewer & 24h-Papierkorb
+- Text oder Grafik mit einem Klick kopieren, bearbeiten, löschen oder direkt ins gewünschte Brain übertragen
+- Konfigurierbare globale Shortcuts (`⌃⌥Q` / `⌃⌥N` am Mac, `Strg+Alt+Q` / `Strg+Alt+N` unter Windows)
 - Lokale TheBrain-API mit automatischem Cloud-Fallback
 - Deutsch & Englisch, helles & dunkles Design
 
@@ -20,10 +23,13 @@
 
 ## English
 
-- The 5 (up to 20) newest Quick Thoughts as tiles, always up to date (Live Sync)
+*Possibly the most misnamed app around:* My original idea was quite modest – just make my five newest Quick Thoughts visible at a glance (hence “FiveQ”). And then I realized: there's so much more this can do…
+
+- Any number of Quick Thoughts with configurable card count, pagination, live search & filters, always up to date (Live Sync)
 - Create thoughts with text, links and images from the clipboard (key `N`)
-- One-click copy of text or images, edit, delete
-- Global shortcut `⌃⌥Q` (Mac) / `Ctrl+Alt+Q` (Windows)
+- Full TheBrain Markdown editor with autosave, diff viewer & 24h trash
+- One-click copy of text or images, edit, delete, or transfer directly into any Brain
+- Configurable global shortcuts (`⌃⌥Q` / `⌃⌥N` on Mac, `Ctrl+Alt+Q` / `Ctrl+Alt+N` on Windows)
 - Local TheBrain API with automatic cloud fallback
 - English & German, light & dark theme
 
