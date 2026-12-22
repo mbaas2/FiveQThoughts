@@ -19,7 +19,7 @@
 - Lokale TheBrain-API mit automatischem Cloud-Fallback
 - Deutsch & Englisch, helles & dunkles Design
 
-**Installation:** Windows-Installer bzw. Mac-Download unter [Releases](https://github.com/mbaas2/FiveQThoughts/releases/latest). Danach auf **⚙ Einstellungen** klicken und den TheBrain-API-Key eintragen ([app.thebrain.com/api-keys](https://app.thebrain.com/api-keys) oder TheBrain → *Settings → User → Local API*).
+**Installation:** Am einfachsten über den **[Microsoft Store](https://apps.microsoft.com/detail/9NS0SP4088RP)** (`winget install 9NS0SP4088RP -s msstore`) bzw. den **[Apple App Store](https://apps.apple.com/app/id6831757001)** – oder als Installer/ZIP unter [Releases](https://github.com/mbaas2/FiveQThoughts/releases/latest). Danach auf **⚙ Einstellungen** klicken und den TheBrain-API-Key eintragen ([app.thebrain.com/api-keys](https://app.thebrain.com/api-keys) oder TheBrain → *Settings → User → Local API*).
 
 ## English
 
@@ -33,7 +33,7 @@
 - Local TheBrain API with automatic cloud fallback
 - English & German, light & dark theme
 
-**Install:** Windows installer or Mac download on the [Releases](https://github.com/mbaas2/FiveQThoughts/releases/latest) page. Then click **⚙ Settings** and enter your TheBrain API key ([app.thebrain.com/api-keys](https://app.thebrain.com/api-keys) or TheBrain → *Settings → User → Local API*).
+**Install:** Easiest via the **[Microsoft Store](https://apps.microsoft.com/detail/9NS0SP4088RP)** (`winget install 9NS0SP4088RP -s msstore`) or the **[Apple App Store](https://apps.apple.com/app/id6831757001)** – or download the installer/ZIP on the [Releases](https://github.com/mbaas2/FiveQThoughts/releases/latest) page. Then click **⚙ Settings** and enter your TheBrain API key ([app.thebrain.com/api-keys](https://app.thebrain.com/api-keys) or TheBrain → *Settings → User → Local API*).
 
 ## Mehr / More
 
