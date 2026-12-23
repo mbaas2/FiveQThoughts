@@ -225,6 +225,7 @@ const els = {
   pasteInlineToggle: document.getElementById("pasteInlineToggle"),
   pasteInlineText: document.getElementById("pasteInlineText"),
   editorAttachmentsWrap: document.getElementById("editorAttachmentsWrap"),
+  transferEditorBtn: document.getElementById("transferEditorBtn"),
   deleteEditorBtn: document.getElementById("deleteEditorBtn"),
   deleteEditorConfirmGroup: document.getElementById("deleteEditorConfirmGroup"),
   deleteEditorConfirmLabel: document.getElementById("deleteEditorConfirmLabel"),
@@ -288,7 +289,10 @@ const els = {
   lightboxModal: document.getElementById("lightboxModal"),
   lightboxTitle: document.getElementById("lightboxTitle"),
   lightboxImg: document.getElementById("lightboxImg"),
+  lightboxPdfWrap: document.getElementById("lightboxPdfWrap"),
   lightboxCopyBtn: document.getElementById("lightboxCopyBtn"),
+  lightboxOpenBtn: document.getElementById("lightboxOpenBtn"),
+  lightboxDownloadBtn: document.getElementById("lightboxDownloadBtn"),
   lightboxDeleteBtn: document.getElementById("lightboxDeleteBtn"),
   lightboxDeleteConfirm: document.getElementById("lightboxDeleteConfirm"),
   lightboxDeleteQuestion: document.getElementById("lightboxDeleteQuestion"),
@@ -450,6 +454,10 @@ function applyStaticTranslations() {
   if (els.submitTransferBtn && !els.submitTransferBtn.disabled) {
     setBrainIconLabel(els.submitTransferBtn, t("transfer.submitBtn"));
   }
+  if (els.transferEditorBtn) {
+    setBrainIconLabel(els.transferEditorBtn, t("cards.transferBtn"));
+    els.transferEditorBtn.title = t("cards.transferBtnTitle");
+  }
   if (els.deleteEditorBtn) {
     els.deleteEditorBtn.textContent = t("cards.deleteBtn");
   }
@@ -486,10 +494,8 @@ function applyStaticTranslations() {
   els.settingsUrlLabel.textContent = t("settings.serverUrlLabel");
   els.settingsUrlHint.innerHTML = t("settings.serverUrlHintHtml");
   els.settingsKeyLabel.textContent = t("settings.apiKeyLabel");
-  els.apiKeyInput.placeholder = t("settings.apiKeyPlaceholder");
   if (els.settingsCloudKeyLabel) {
     els.settingsCloudKeyLabel.textContent = t("settings.cloudApiKeyLabel");
-    els.cloudApiKeyInput.placeholder = t("settings.cloudApiKeyPlaceholder");
   }
   els.settingsCountLabel.textContent = t("settings.cardCountLabel");
   if (els.settingsThemeLabel) {
@@ -529,6 +535,8 @@ function applyStaticTranslations() {
 
   // Lightbox
   els.lightboxCopyBtn.textContent = t("lightbox.copyBtn");
+  if (els.lightboxOpenBtn) els.lightboxOpenBtn.textContent = t("lightbox.openFileBtn");
+  if (els.lightboxDownloadBtn) els.lightboxDownloadBtn.textContent = t("lightbox.downloadFileBtn");
   els.lightboxDeleteBtn.textContent = t("lightbox.deleteBtn");
   els.lightboxDeleteQuestion.textContent = t("lightbox.deleteQuestion");
   els.lightboxDeleteYes.textContent = t("cards.deleteConfirmYes");
@@ -606,12 +614,22 @@ function updateBackendBadge() {
 }
 
 function updateKeyHintText() {
+  if (els.apiKeyInput) {
+    els.apiKeyInput.placeholder = t(
+      state.hasApiKey ? "settings.apiKeyPlaceholder" : "settings.apiKeyPlaceholderEmpty"
+    );
+  }
   if (state.hasApiKey) {
     els.currentKeyHint.innerHTML = t("settings.activeKeyHintHtml", {
       maskedKey: escapeHtml(state.maskedKey),
     });
   } else {
     els.currentKeyHint.innerHTML = t("settings.noKeyHintHtml");
+  }
+  if (els.cloudApiKeyInput) {
+    els.cloudApiKeyInput.placeholder = t(
+      state.hasCloudApiKey ? "settings.cloudApiKeyPlaceholder" : "settings.cloudApiKeyPlaceholderEmpty"
+    );
   }
   if (els.currentCloudKeyHint) {
     if (state.hasCloudApiKey) {
@@ -1667,6 +1685,7 @@ function populateCreateModal(draft = null) {
   clearTimeout(state.autosaveTimer);
   state.skipAutosaveOnUnload = false;
   state.editingThoughtId = null;
+  state.editingCard = null;
   state.editingDraftId = draft?.id || null;
   state.editorBaseMarkdown = "";
   state.editorBaseLinksStr = "";
@@ -1687,6 +1706,7 @@ function populateCreateModal(draft = null) {
   els.editorMarkdown.value = draft?.markdown || "";
   setEditorPreviewMode(false);
   els.editorLinks.value = formatLinksForTextarea(draft?.links || []);
+  if (els.transferEditorBtn) els.transferEditorBtn.classList.add("hidden");
   if (els.deleteEditorBtn) els.deleteEditorBtn.classList.add("hidden");
   if (els.deleteEditorConfirmGroup) els.deleteEditorConfirmGroup.classList.add("hidden");
   updateDiscardDraftButton();
@@ -1703,6 +1723,7 @@ function populateEditModal(card, draft = null) {
   clearTimeout(state.autosaveTimer);
   state.skipAutosaveOnUnload = false;
   state.editingThoughtId = card.id;
+  state.editingCard = card;
   state.editingDraftId = draft?.id || null;
   state.editorBaseMarkdown = card.markdown || "";
   state.editorBaseLinksStr = formatLinksForTextarea(card.links || []);
@@ -1732,6 +1753,7 @@ function populateEditModal(card, draft = null) {
   els.editorLinks.value = draft
     ? formatLinksForTextarea(draft.links || [])
     : formatLinksForTextarea(card.links || []);
+  if (els.transferEditorBtn) els.transferEditorBtn.classList.remove("hidden");
   if (els.deleteEditorBtn) els.deleteEditorBtn.classList.remove("hidden");
   if (els.deleteEditorConfirmGroup) els.deleteEditorConfirmGroup.classList.add("hidden");
   updateDiscardDraftButton();
@@ -1789,13 +1811,351 @@ async function closeEditorModal(skipAutosave = false) {
   }
   els.editorModal.classList.add("hidden");
   state.editingThoughtId = null;
+  state.editingCard = null;
   state.editingDraftId = null;
   state.autosaveDirty = false;
   showConflictBanner(null);
   setAutosaveStatus(null);
   updateDiscardDraftButton();
+  if (els.transferEditorBtn) els.transferEditorBtn.classList.add("hidden");
   if (els.deleteEditorBtn) els.deleteEditorBtn.classList.add("hidden");
   if (els.deleteEditorConfirmGroup) els.deleteEditorConfirmGroup.classList.add("hidden");
+}
+
+const IMAGE_FILE_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".bmp",
+  ".svg",
+  ".tiff",
+  ".heic",
+]);
+
+function getFileExtension(name) {
+  const n = String(name || "").trim();
+  const dot = n.lastIndexOf(".");
+  return dot >= 0 ? n.slice(dot).toLowerCase() : "";
+}
+
+function isImageFileMeta(file) {
+  if (!file) return false;
+  const ct = (file.contentType || "").toLowerCase();
+  if (ct.startsWith("image/")) return true;
+  return IMAGE_FILE_EXTENSIONS.has(getFileExtension(file.name || file.fileName));
+}
+
+function isPdfFileMeta(file) {
+  if (!file) return false;
+  if (file.isPdf) return true;
+  const ct = (file.contentType || "").split(";")[0].trim().toLowerCase();
+  if (ct === "application/pdf") return true;
+  return getFileExtension(file.name || file.fileName) === ".pdf";
+}
+
+function buildFileDownloadUrl(url) {
+  if (!url) return "";
+  if (/[?&]download=1(?:&|$)/.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}download=1`;
+}
+
+function triggerFileDownload(url, fileName) {
+  if (!url) return;
+  const dlUrl = buildFileDownloadUrl(url);
+  const a = document.createElement("a");
+  a.href = dlUrl;
+  a.download = fileName || "attachment";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 100);
+}
+
+async function openAttachmentExternally({ thoughtId, fileId, draftId, attachmentId, fileName, fallbackUrl }) {
+  try {
+    const resp = await fetch("/api/open-file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        thoughtId: thoughtId || "",
+        fileId: fileId || "",
+        draftId: draftId || "",
+        attachmentId: attachmentId || "",
+        fileName: fileName || "attachment",
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+    showToast(t("toasts.fileOpened", { name: fileName || "attachment" }));
+  } catch (err) {
+    if (fallbackUrl) {
+      window.open(fallbackUrl, "_blank", "noopener,noreferrer");
+    } else {
+      showToast(t("toasts.fileOpenFailed", { error: err.message }), true);
+    }
+  }
+}
+
+const PDF_THUMB_CACHE = new Map(); // url -> { dataUrl, numPages }
+let pdfLightboxRenderToken = 0;
+
+function getPdfJsLib() {
+  const lib = window.pdfjsLib;
+  if (!lib) return null;
+  if (lib.GlobalWorkerOptions && !lib.GlobalWorkerOptions.workerSrc) {
+    lib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.js";
+  }
+  return lib;
+}
+
+async function renderPdfCardThumbnail(fileUrl, wrapEl, badgeEl) {
+  const applyThumb = ({ dataUrl, numPages }) => {
+    if (!wrapEl.isConnected) return;
+    const img = document.createElement("img");
+    img.className = "pdf-preview-img";
+    img.src = dataUrl;
+    img.alt = "PDF";
+    const loading = wrapEl.querySelector(".pdf-preview-loading");
+    if (loading) loading.replaceWith(img);
+    else wrapEl.prepend(img);
+    if (badgeEl && numPages > 1) {
+      badgeEl.textContent = `${t("cards.badgePdf")} · ${numPages}`;
+    }
+  };
+
+  if (PDF_THUMB_CACHE.has(fileUrl)) {
+    applyThumb(PDF_THUMB_CACHE.get(fileUrl));
+    return;
+  }
+
+  const pdfjsLib = getPdfJsLib();
+  if (!pdfjsLib) return;
+
+  try {
+    const loadingTask = pdfjsLib.getDocument({ url: fileUrl });
+    const pdf = await loadingTask.promise;
+    const page = await pdf.getPage(1);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const targetWidth = 480;
+    const scale = Math.min(2, Math.max(0.5, targetWidth / (baseViewport.width || 600)));
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    const entry = {
+      dataUrl: canvas.toDataURL("image/jpeg", 0.88),
+      numPages: pdf.numPages || 1,
+    };
+    PDF_THUMB_CACHE.set(fileUrl, entry);
+    try {
+      await pdf.destroy();
+    } catch (_) {}
+    applyThumb(entry);
+  } catch (err) {
+    if (!wrapEl.isConnected) return;
+    const loading = wrapEl.querySelector(".pdf-preview-loading");
+    if (loading) {
+      loading.innerHTML = `<span class="pdf-preview-loading-icon">📄</span><span>PDF</span>`;
+    }
+  }
+}
+
+async function renderPdfLightboxPages(fileUrl, token) {
+  const container = els.lightboxPdfWrap;
+  if (!container) return;
+  container.innerHTML = `<div class="lightbox-pdf-status">📄 …</div>`;
+
+  const pdfjsLib = getPdfJsLib();
+  if (!pdfjsLib) {
+    container.innerHTML = `<div class="lightbox-pdf-status">PDF viewer unavailable</div>`;
+    return;
+  }
+
+  try {
+    const loadingTask = pdfjsLib.getDocument({ url: fileUrl });
+    const pdf = await loadingTask.promise;
+    if (token !== pdfLightboxRenderToken) {
+      try { await pdf.destroy(); } catch (_) {}
+      return;
+    }
+
+    container.innerHTML = "";
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const availWidth = Math.max(480, (container.clientWidth || 760) - 36);
+
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      if (token !== pdfLightboxRenderToken) break;
+      const page = await pdf.getPage(pageNum);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const cssScale = Math.min(2.0, availWidth / (baseViewport.width || 600));
+      const viewport = page.getViewport({ scale: cssScale * dpr });
+
+      const pageBox = document.createElement("div");
+      pageBox.className = "lightbox-pdf-page-box";
+
+      const canvas = document.createElement("canvas");
+      canvas.className = "lightbox-pdf-page";
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      canvas.style.width = `${Math.round(viewport.width / dpr)}px`;
+
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      pageBox.appendChild(canvas);
+      if (pdf.numPages > 1) {
+        const lbl = document.createElement("span");
+        lbl.className = "lightbox-pdf-page-label";
+        lbl.textContent = `${pageNum} / ${pdf.numPages}`;
+        pageBox.appendChild(lbl);
+      }
+      container.appendChild(pageBox);
+
+      await page.render({ canvasContext: ctx, viewport }).promise;
+    }
+
+    try {
+      await pdf.destroy();
+    } catch (_) {}
+  } catch (err) {
+    if (token !== pdfLightboxRenderToken) return;
+    container.innerHTML = `<div class="lightbox-pdf-status">⚠️ ${escapeHtml(err.message || "PDF preview failed")}</div>`;
+  }
+}
+
+function createAttachmentElement(file, { thoughtId = null, draftId = null } = {}) {
+  const fileName = file.name || file.fileName || "attachment";
+  const sizeInfo = file.byteLength ? ` · ${formatBytes(file.byteLength)}` : "";
+  const fileUrl = file.proxyUrl || "";
+  const downloadUrl = file.downloadUrl || buildFileDownloadUrl(fileUrl);
+  const openOpts = {
+    thoughtId,
+    fileId: thoughtId ? file.id : "",
+    draftId,
+    attachmentId: draftId ? file.id : "",
+    fileName,
+    fallbackUrl: fileUrl,
+  };
+
+  if (isPdfFileMeta(file) && fileUrl) {
+    const pdfCard = document.createElement("div");
+    pdfCard.className = "pdf-card";
+
+    const header = document.createElement("div");
+    header.className = "pdf-card-header";
+    const badgeEl = document.createElement("span");
+    badgeEl.className = "pdf-badge";
+    badgeEl.textContent = t("cards.badgePdf");
+    header.appendChild(badgeEl);
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "image-name";
+    nameEl.title = fileName;
+    nameEl.textContent = `${fileName}${sizeInfo}`;
+    header.appendChild(nameEl);
+
+    const actions = document.createElement("div");
+    actions.className = "pdf-card-actions";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "btn btn-secondary btn-sm";
+    openBtn.textContent = t("cards.openFileBtn");
+    openBtn.title = t("cards.openFileTitle");
+    openBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openAttachmentExternally(openOpts);
+    });
+    actions.appendChild(openBtn);
+
+    const downloadBtn = document.createElement("a");
+    downloadBtn.className = "btn btn-secondary btn-sm";
+    downloadBtn.href = downloadUrl;
+    downloadBtn.download = fileName;
+    downloadBtn.textContent = t("cards.downloadFileBtn");
+    downloadBtn.title = t("cards.downloadFileTitle");
+    downloadBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+    });
+    actions.appendChild(downloadBtn);
+
+    header.appendChild(actions);
+
+    const previewWrap = document.createElement("div");
+    previewWrap.className = "pdf-preview-wrap";
+    previewWrap.title = t("cards.pdfPreviewTitle");
+
+    const loadingEl = document.createElement("div");
+    loadingEl.className = "pdf-preview-loading";
+    loadingEl.innerHTML = `<span class="pdf-preview-loading-icon">📄</span><span>PDF …</span>`;
+    previewWrap.appendChild(loadingEl);
+
+    const overlay = document.createElement("div");
+    overlay.className = "pdf-preview-overlay";
+    overlay.innerHTML = `<span class="pdf-preview-hint">🔍 ${escapeHtml(t("cards.clickToEnlarge"))}</span>`;
+    previewWrap.appendChild(overlay);
+
+    previewWrap.addEventListener("click", () => {
+      openPdfLightbox(file, { thoughtId, draftId });
+    });
+
+    pdfCard.appendChild(header);
+    pdfCard.appendChild(previewWrap);
+
+    // Render crisp page-1 preview via PDF.js without Chromium PDF plugin overflow issues
+    renderPdfCardThumbnail(fileUrl, previewWrap, badgeEl);
+    return pdfCard;
+  }
+
+  const row = document.createElement("div");
+  row.className = "file-chip-row";
+
+  const label = document.createElement("span");
+  label.className = "file-chip-name";
+  label.title = fileName;
+  label.textContent = `📎 ${fileName}${file.byteLength ? ` (${formatBytes(file.byteLength)})` : ""}`;
+  row.appendChild(label);
+
+  const actions = document.createElement("div");
+  actions.className = "file-chip-actions";
+
+  if (fileUrl) {
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "btn btn-secondary btn-sm";
+    openBtn.textContent = t("cards.openFileBtn");
+    openBtn.title = t("cards.openFileTitle");
+    openBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openAttachmentExternally(openOpts);
+    });
+    actions.appendChild(openBtn);
+
+    const downloadBtn = document.createElement("a");
+    downloadBtn.className = "btn btn-secondary btn-sm";
+    downloadBtn.href = downloadUrl;
+    downloadBtn.download = fileName;
+    downloadBtn.textContent = t("cards.downloadFileBtn");
+    downloadBtn.title = t("cards.downloadFileTitle");
+    downloadBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+    });
+    actions.appendChild(downloadBtn);
+  }
+
+  row.appendChild(actions);
+  return row;
 }
 
 function renderEditorAttachments() {
@@ -1816,9 +2176,13 @@ function renderEditorAttachments() {
   remainingExisting.forEach((f) => {
     const item = document.createElement("div");
     item.className = "editor-att-item";
-    const isImg = f.origin === "attachment";
+    const isImg = isImageFileMeta(f);
+    const isPdf = isPdfFileMeta(f);
+    const previewHtml = isImg
+      ? `<img src="${escapeAttr(f.proxyUrl)}" alt="${escapeAttr(f.name)}" />`
+      : `<div class="editor-att-file-preview"><span class="editor-att-file-glyph">${isPdf ? "📄" : "📎"}</span><span>${isPdf ? "PDF" : escapeHtml(getFileExtension(f.name).replace(".", "").toUpperCase() || "FILE")}</span></div>`;
     item.innerHTML = `
-      ${isImg ? `<img src="${escapeAttr(f.proxyUrl)}" alt="${escapeAttr(f.name)}" />` : ""}
+      ${previewHtml}
       <div class="editor-att-meta">
         <span class="editor-att-name" title="${escapeAttr(f.name)}">${escapeHtml(f.name)}</span>
         <button type="button" class="editor-att-remove" title="${escapeAttr(t("editor.removeAttachmentTitle"))}">✕</button>
@@ -1835,10 +2199,15 @@ function renderEditorAttachments() {
   state.stagedAttachments.forEach((att, idx) => {
     const item = document.createElement("div");
     item.className = "editor-att-item";
-    const isImg = (att.contentType || "").startsWith("image/");
+    const isImg = isImageFileMeta(att);
+    const isPdf = isPdfFileMeta(att);
     const imgSrc = att.dataUrl || att.proxyUrl || "";
+    const previewHtml =
+      isImg && imgSrc
+        ? `<img src="${escapeAttr(imgSrc)}" alt="${escapeAttr(att.name)}" />`
+        : `<div class="editor-att-file-preview"><span class="editor-att-file-glyph">${isPdf ? "📄" : "📎"}</span><span>${isPdf ? "PDF" : escapeHtml(getFileExtension(att.name).replace(".", "").toUpperCase() || "FILE")}</span></div>`;
     item.innerHTML = `
-      ${isImg && imgSrc ? `<img src="${escapeAttr(imgSrc)}" alt="${escapeAttr(att.name)}" />` : ""}
+      ${previewHtml}
       <div class="editor-att-meta">
         <span class="editor-att-name" title="${escapeAttr(att.name)}">🆕 ${escapeHtml(att.name)}</span>
         <button type="button" class="editor-att-remove" title="${escapeAttr(t("editor.removeStagedTitle"))}">✕</button>
@@ -1854,7 +2223,8 @@ function renderEditorAttachments() {
 }
 
 function addImageToEditor({ name, contentType, dataUrl, byteLength }) {
-  if (els.pasteInlineToggle.checked) {
+  const isImg = isImageFileMeta({ name, contentType });
+  if (isImg && els.pasteInlineToggle.checked) {
     // Insert as inline markdown data URI at cursor position
     const ta = els.editorMarkdown;
     const mdImg = `\n![${name || t("cards.imageDefaultName")}](${dataUrl})\n`;
@@ -1867,12 +2237,16 @@ function addImageToEditor({ name, contentType, dataUrl, byteLength }) {
     state.stagedAttachments.push({
       id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       name: name || `Clipboard-${Date.now()}.png`,
-      contentType: contentType || "image/png",
+      contentType: contentType || (isImg ? "image/png" : "application/octet-stream"),
       dataUrl,
       byteLength: byteLength || 0,
     });
     renderEditorAttachments();
-    showToast(t("toasts.attachmentAdded", { name }));
+    showToast(
+      isImg
+        ? t("toasts.attachmentAdded", { name })
+        : t("toasts.fileAttachmentAdded", { name })
+    );
     scheduleAutosave(true);
   }
 }
@@ -2071,18 +2445,73 @@ function setupLightboxResize() {
 setupLightboxResize();
 
 function openLightbox(thoughtId, imgItem) {
-  state.lightboxImage = { thoughtId, imgItem };
+  pdfLightboxRenderToken += 1;
+  state.lightboxImage = { kind: "image", thoughtId, imgItem };
   initLightboxSize();
   els.lightboxTitle.textContent = imgItem.name || imgItem.fileName || t("cards.imageDefaultName");
   els.lightboxImg.src = imgItem.proxyUrl;
+  els.lightboxImg.classList.remove("hidden");
+  if (els.lightboxPdfWrap) {
+    els.lightboxPdfWrap.innerHTML = "";
+    els.lightboxPdfWrap.classList.add("hidden");
+  }
+  els.lightboxCopyBtn.classList.remove("hidden");
+  if (els.lightboxOpenBtn) els.lightboxOpenBtn.classList.add("hidden");
+  if (els.lightboxDownloadBtn) els.lightboxDownloadBtn.classList.add("hidden");
+  els.lightboxDeleteConfirm.classList.add("hidden");
+  if (thoughtId) {
+    els.lightboxDeleteBtn.classList.remove("hidden");
+  } else {
+    els.lightboxDeleteBtn.classList.add("hidden");
+  }
   els.lightboxModal.classList.remove("hidden");
 }
 
+function openPdfLightbox(fileItem, { thoughtId = null, draftId = null } = {}) {
+  const fileName = fileItem.name || fileItem.fileName || "document.pdf";
+  const fileUrl = fileItem.proxyUrl || "";
+  const downloadUrl = fileItem.downloadUrl || buildFileDownloadUrl(fileUrl);
+  pdfLightboxRenderToken += 1;
+  const myToken = pdfLightboxRenderToken;
+  state.lightboxImage = { kind: "pdf", thoughtId, draftId, fileItem };
+  initLightboxSize();
+  els.lightboxTitle.textContent = fileName;
+  els.lightboxImg.src = "";
+  els.lightboxImg.classList.add("hidden");
+  if (els.lightboxPdfWrap) {
+    els.lightboxPdfWrap.classList.remove("hidden");
+  }
+  els.lightboxCopyBtn.classList.add("hidden");
+  if (els.lightboxOpenBtn) els.lightboxOpenBtn.classList.remove("hidden");
+  if (els.lightboxDownloadBtn) {
+    els.lightboxDownloadBtn.href = downloadUrl;
+    els.lightboxDownloadBtn.download = fileName;
+    els.lightboxDownloadBtn.classList.remove("hidden");
+  }
+  els.lightboxDeleteConfirm.classList.add("hidden");
+  if (thoughtId) {
+    els.lightboxDeleteBtn.classList.remove("hidden");
+  } else {
+    els.lightboxDeleteBtn.classList.add("hidden");
+  }
+  els.lightboxModal.classList.remove("hidden");
+  renderPdfLightboxPages(fileUrl, myToken);
+}
+
 function closeLightbox() {
+  pdfLightboxRenderToken += 1;
   els.lightboxDeleteConfirm.classList.add("hidden");
   els.lightboxDeleteBtn.classList.remove("hidden");
   els.lightboxModal.classList.add("hidden");
   els.lightboxImg.src = "";
+  els.lightboxImg.classList.remove("hidden");
+  if (els.lightboxPdfWrap) {
+    els.lightboxPdfWrap.innerHTML = "";
+    els.lightboxPdfWrap.classList.add("hidden");
+  }
+  els.lightboxCopyBtn.classList.remove("hidden");
+  if (els.lightboxOpenBtn) els.lightboxOpenBtn.classList.add("hidden");
+  if (els.lightboxDownloadBtn) els.lightboxDownloadBtn.classList.add("hidden");
   state.lightboxImage = null;
 }
 
@@ -2249,10 +2678,7 @@ function renderNewDraftCard(draft) {
     const filesWrap = document.createElement("div");
     filesWrap.className = "other-files";
     stagedOther.forEach((f) => {
-      const span = document.createElement("span");
-      span.className = "file-chip";
-      span.textContent = `📎 ${f.name} (${formatBytes(f.byteLength)})`;
-      filesWrap.appendChild(span);
+      filesWrap.appendChild(createAttachmentElement(f, { draftId: draft.id }));
     });
     bodyEl.appendChild(filesWrap);
   }
@@ -2378,7 +2804,7 @@ function renderCards() {
         openEditModal(card);
       });
       bodyEl.appendChild(noteEl);
-    } else if (allImages.length === 0 && links.length === 0) {
+    } else if (allImages.length === 0 && otherFiles.length === 0 && links.length === 0) {
       const emptyNote = document.createElement("div");
       emptyNote.className = "note-empty note-editable";
       emptyNote.textContent = t("cards.noNoteText");
@@ -2438,18 +2864,12 @@ function renderCards() {
       bodyEl.appendChild(imgsWrap);
     }
 
-    // Non-image files
+    // Non-image files (PDF preview cards + open/download actions for all attachments)
     if (otherFiles.length > 0) {
       const filesWrap = document.createElement("div");
       filesWrap.className = "other-files";
       otherFiles.forEach((f) => {
-        const a = document.createElement("a");
-        a.className = "file-chip";
-        a.href = f.proxyUrl;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.textContent = `📎 ${f.name} (${formatBytes(f.byteLength)})`;
-        filesWrap.appendChild(a);
+        filesWrap.appendChild(createAttachmentElement(f, { thoughtId: card.id }));
       });
       bodyEl.appendChild(filesWrap);
     }
@@ -4178,12 +4598,89 @@ async function deleteFromEditor(idToDelete) {
   }
 }
 
+async function openTransferFromEditor() {
+  if (!state.editingThoughtId) return;
+  const thoughtId = state.editingThoughtId;
+  let card = state.editingCard || state.cards.find((c) => c.id === thoughtId);
+
+  if (hasUnsavedEditorChanges()) {
+    clearTimeout(state.autosaveTimer);
+    if (els.transferEditorBtn) els.transferEditorBtn.disabled = true;
+    try {
+      const markdown = els.editorMarkdown.value;
+      const links = parseLinksFromTextarea(els.editorLinks.value);
+      const resp = await fetch(`/api/thoughts/${encodeURIComponent(thoughtId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          markdown,
+          links,
+          newAttachments: state.stagedAttachments,
+          deleteFileIds: state.deletedFileIds,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      if (state.editingDraftId) {
+        await fetch(`/api/drafts/${encodeURIComponent(state.editingDraftId)}`, { method: "DELETE" }).catch(() => {});
+        state.editingDraftId = null;
+        if (syncChannel) syncChannel.postMessage({ type: "drafts-changed" });
+      }
+      state.editorBaseMarkdown = markdown;
+      state.editorBaseLinksStr = formatLinksForTextarea(links);
+      state.stagedAttachments = [];
+      state.deletedFileIds = [];
+      state.autosaveDirty = false;
+      setAutosaveStatus(null);
+      updateDiscardDraftButton();
+      showConflictBanner(null);
+      await loadDrafts();
+      await loadThoughts(false);
+      card = state.cards.find((c) => c.id === thoughtId) || {
+        ...(card || { id: thoughtId }),
+        markdown,
+        links,
+      };
+      state.editingCard = card;
+    } catch (err) {
+      if (hasUnsavedEditorChanges()) {
+        await flushAutosave({ lastError: err.message, force: true });
+        showToast(t("drafts.toastDraftSavedOnError"), true);
+      } else {
+        showToast(t("toasts.saveError", { error: err.message }), true);
+      }
+      return;
+    } finally {
+      if (els.transferEditorBtn) els.transferEditorBtn.disabled = false;
+    }
+  }
+
+  if (!card) {
+    card = {
+      id: thoughtId,
+      markdown: els.editorMarkdown.value,
+      links: parseLinksFromTextarea(els.editorLinks.value),
+      attachedImages: [],
+      otherFiles: [],
+      files: [],
+    };
+  }
+  await openTransferModal(card);
+}
+
+if (els.transferEditorBtn) {
+  els.transferEditorBtn.addEventListener("click", openTransferFromEditor);
+}
+
 if (els.deleteEditorBtn) {
   els.deleteEditorBtn.addEventListener("click", async () => {
     if (!state.editingThoughtId) return;
     if (state.instantDelete) {
       await deleteFromEditor(state.editingThoughtId);
     } else {
+      if (els.transferEditorBtn) els.transferEditorBtn.classList.add("hidden");
       els.deleteEditorBtn.classList.add("hidden");
       els.deleteEditorConfirmGroup.classList.remove("hidden");
     }
@@ -4200,6 +4697,7 @@ if (els.deleteEditorConfirmYesBtn) {
 if (els.deleteEditorConfirmNoBtn) {
   els.deleteEditorConfirmNoBtn.addEventListener("click", () => {
     els.deleteEditorConfirmGroup.classList.add("hidden");
+    if (els.transferEditorBtn) els.transferEditorBtn.classList.remove("hidden");
     els.deleteEditorBtn.classList.remove("hidden");
   });
 }
@@ -4730,7 +5228,7 @@ els.lightboxModal.addEventListener("click", (e) => {
   if (e.target === els.lightboxModal) closeLightbox();
 });
 els.lightboxCopyBtn.addEventListener("click", () => {
-  if (state.lightboxImage) {
+  if (state.lightboxImage && state.lightboxImage.kind !== "pdf") {
     copyImageAction(
       state.lightboxImage.thoughtId,
       state.lightboxImage.imgItem,
@@ -4738,6 +5236,20 @@ els.lightboxCopyBtn.addEventListener("click", () => {
     );
   }
 });
+if (els.lightboxOpenBtn) {
+  els.lightboxOpenBtn.addEventListener("click", () => {
+    const item = state.lightboxImage;
+    if (!item || item.kind !== "pdf" || !item.fileItem) return;
+    openAttachmentExternally({
+      thoughtId: item.thoughtId,
+      fileId: item.thoughtId ? item.fileItem.id : "",
+      draftId: item.draftId,
+      attachmentId: item.draftId ? item.fileItem.id : "",
+      fileName: item.fileItem.name || item.fileItem.fileName || "document.pdf",
+      fallbackUrl: item.fileItem.proxyUrl || "",
+    });
+  });
+}
 
 // About dialog
 function updateAboutVersion() {
@@ -5769,6 +6281,7 @@ if (els.transferForm) {
         body: JSON.stringify(payload),
       });
 
+      const transferredCardId = transferState.card.id;
       closeTransferModal();
       const warnings = res.warnings || [];
       if (warnings.length > 0) {
@@ -5780,6 +6293,9 @@ if (els.transferForm) {
       }
 
       if (res.deletedQuickThought) {
+        if (state.editingThoughtId === transferredCardId) {
+          await closeEditorModal(true);
+        }
         if (syncChannel) syncChannel.postMessage({ type: "thoughts-changed" });
         await loadThoughts(true);
       }

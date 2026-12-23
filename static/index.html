@@ -240,6 +240,7 @@
 
         <div class="modal-footer modal-footer-split">
           <div class="modal-footer-left" id="editorDeleteArea">
+            <button type="button" id="transferEditorBtn" class="btn btn-secondary btn-sm hidden">Ins Brain</button>
             <button type="button" id="deleteEditorBtn" class="btn btn-danger hidden">🗑️ Löschen</button>
             <div id="deleteEditorConfirmGroup" class="confirm-group hidden">
               <span id="deleteEditorConfirmLabel" class="confirm-label">Löschen?</span>
@@ -282,13 +283,13 @@
 
         <div class="field">
           <label for="apiKeyInput" id="settingsKeyLabel">Local API Key (Bearer Token)</label>
-          <input type="password" id="apiKeyInput" placeholder="Neuen lokalen Key eingeben (leer lassen zum Beibehalten)" autocomplete="off" />
+          <input type="password" id="apiKeyInput" placeholder="Lokalen Key eingeben" autocomplete="off" />
           <small id="currentKeyHint">Zu finden in TheBrain 15 unter <strong>Settings &gt; User &gt; Local API</strong>.</small>
         </div>
 
         <div class="field">
           <label for="cloudApiKeyInput" id="settingsCloudKeyLabel">Cloud / Web API Key (für Fallback auf api.bra.in)</label>
-          <input type="password" id="cloudApiKeyInput" placeholder="Neuen Cloud-Key eingeben (leer lassen zum Beibehalten)" autocomplete="off" />
+          <input type="password" id="cloudApiKeyInput" placeholder="Cloud-Key eingeben" autocomplete="off" />
           <small id="currentCloudKeyHint">Optional für Cloud-Fallback. Erstellen unter <a href="https://app.thebrain.com/api-keys" target="_blank" rel="noopener noreferrer">app.thebrain.com/api-keys</a>.</small>
           <div class="share-actions" style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
             <button type="button" id="copyForIosBtn" class="action-btn" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; cursor: pointer;">📱 Für iPhone kopieren (Handoff)</button>
@@ -372,11 +373,14 @@
             <button id="lightboxDeleteNo" type="button" class="btn btn-ghost btn-sm">Nein</button>
           </div>
           <button id="lightboxCopyBtn" class="btn btn-primary btn-sm">📋 Grafik kopieren</button>
+          <button id="lightboxOpenBtn" type="button" class="btn btn-primary btn-sm hidden">↗ Öffnen</button>
+          <a id="lightboxDownloadBtn" class="btn btn-secondary btn-sm hidden" href="#" download>⬇ Herunterladen</a>
           <button id="closeLightboxBtn" class="btn btn-secondary btn-sm">✕ Schließen</button>
         </div>
       </div>
       <div class="lightbox-img-wrap">
         <img id="lightboxImg" src="" alt="" />
+        <div id="lightboxPdfWrap" class="lightbox-pdf-wrap hidden"></div>
       </div>
       <div id="lightboxResize" class="lightbox-resize" title="Größe ändern"></div>
     </div>
@@ -539,6 +543,7 @@
   <!-- Toast notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+  <script src="/vendor/pdfjs/pdf.min.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

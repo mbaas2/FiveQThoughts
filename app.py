@@ -468,6 +468,83 @@ def is_image_file(name: str, content_type: str) -> bool:
     return ext in IMAGE_EXTENSIONS
 
 
+def is_pdf_file(name: str, content_type: str) -> bool:
+    ct = (content_type or "").split(";", 1)[0].strip().lower()
+    if ct == "application/pdf":
+        return True
+    return Path(name or "").suffix.lower() == ".pdf"
+
+
+def resolve_file_content_type(
+    name: str,
+    hint_ct: str = "",
+    upstream_ct: str = "",
+    raw: Optional[bytes] = None,
+) -> str:
+    def _usable(ct: str) -> str:
+        clean = (ct or "").strip()
+        base = clean.split(";", 1)[0].strip().lower()
+        if not base or base in ("application/octet-stream", "binary/octet-stream"):
+            return ""
+        return clean
+
+    for candidate in (hint_ct, upstream_ct):
+        val = _usable(candidate)
+        if val:
+            return val
+
+    guessed = mimetypes.guess_type(name or "")[0]
+    if guessed:
+        return guessed
+
+    if raw and raw.startswith(b"%PDF-"):
+        return "application/pdf"
+
+    return "application/octet-stream"
+
+
+def build_content_disposition(disposition: str, filename: str) -> str:
+    clean_name = Path(filename or "attachment").name.replace("\r", "").replace("\n", "").strip() or "attachment"
+    ascii_fallback = re.sub(r"[^A-Za-z0-9._ -]", "_", clean_name).replace('"', "_") or "attachment"
+    utf8_encoded = urllib.parse.quote(clean_name, safe="")
+    return f'{disposition}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_encoded}'
+
+
+def open_file_in_os(raw_bytes: bytes, file_name: str, unique_prefix: str = "") -> str:
+    temp_dir = Path(tempfile.gettempdir()) / "FiveQThoughts-Files"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    base_name = Path(file_name or "attachment").name
+    safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base_name).strip() or "attachment"
+    if unique_prefix:
+        short_id = re.sub(r"[^A-Za-z0-9_-]", "", unique_prefix)[:12]
+        if short_id:
+            target_dir = temp_dir / short_id
+            target_dir.mkdir(parents=True, exist_ok=True)
+            dest = target_dir / safe_name
+        else:
+            dest = temp_dir / safe_name
+    else:
+        dest = temp_dir / safe_name
+
+    # If file is locked (e.g. already open in a PDF viewer on Windows), write to a sibling name
+    try:
+        dest.write_bytes(raw_bytes)
+    except PermissionError:
+        stem = dest.stem
+        suffix = dest.suffix
+        dest = dest.parent / f"{stem}_{uuid.uuid4().hex[:6]}{suffix}"
+        dest.write_bytes(raw_bytes)
+
+    sys_name = platform.system()
+    if sys_name == "Windows":
+        os.startfile(str(dest))  # type: ignore[attr-defined]
+    elif sys_name == "Darwin":
+        subprocess.Popen(["open", str(dest)])
+    else:
+        subprocess.Popen(["xdg-open", str(dest)])
+    return str(dest)
+
+
 def enrich_thought_dto(dto: dict) -> dict:
     """
     Enrich a QuickThoughtDto from GET /api/v2/quick-thoughts/{id} with normalized
@@ -538,6 +615,8 @@ def enrich_thought_dto(dto: dict) -> dict:
         if is_image_file(f_name, f_ct):
             attached_images.append(entry)
         else:
+            entry["isPdf"] = is_pdf_file(f_name, f_ct)
+            entry["downloadUrl"] = f"{proxy_url}&download=1"
             other_files.append(entry)
 
     dto["inlineImages"] = inline_images
@@ -1860,11 +1939,14 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Draft attachment not found"})
                         return
                     raw_bytes, ct, fname = res
+                    content_type = resolve_file_content_type(fname, ct, "", raw_bytes)
+                    is_download = qs.get("download", ["0"])[0] in ("1", "true", "yes")
+                    disposition = "attachment" if is_download else "inline"
                     self.send_response(HTTPStatus.OK)
-                    self.send_header("Content-Type", ct)
+                    self.send_header("Content-Type", content_type)
                     self.send_header("Content-Length", str(len(raw_bytes)))
                     self.send_header("Cache-Control", "no-cache")
-                    self.send_header("Content-Disposition", f'inline; filename="{re.sub(r"[^A-Za-z0-9._-]", "_", fname)}"')
+                    self.send_header("Content-Disposition", build_content_disposition(disposition, fname))
                     self.end_headers()
                     self.wfile.write(raw_bytes)
                     return
@@ -1896,16 +1978,19 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
                 file_id = qs.get("fileId", [""])[0]
                 hint_ct = qs.get("contentType", [""])[0]
                 name = qs.get("name", ["file"])[0]
+                is_download = qs.get("download", ["0"])[0] in ("1", "true", "yes")
                 raw, upstream_ct = thebrain_request(
                     "GET",
                     f"/api/v2/quick-thoughts/{urllib.parse.quote(thought_id)}/files/{urllib.parse.quote(file_id)}",
                     timeout=30.0,
                 )
-                content_type = hint_ct or upstream_ct or mimetypes.guess_type(name)[0] or "application/octet-stream"
+                content_type = resolve_file_content_type(name, hint_ct, upstream_ct, raw)
+                disposition = "attachment" if is_download else "inline"
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(raw)))
                 self.send_header("Cache-Control", "private, max-age=300")
+                self.send_header("Content-Disposition", build_content_disposition(disposition, name))
                 self.end_headers()
                 self.wfile.write(raw)
                 return
@@ -2002,6 +2087,10 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
                 return
             if path == "/app.js":
                 self._serve_static(STATIC_DIR / "app.js", "application/javascript; charset=utf-8")
+                return
+            if path in ("/vendor/pdfjs/pdf.min.js", "/vendor/pdfjs/pdf.worker.min.js"):
+                pdfjs_file = Path(path).name
+                self._serve_static(STATIC_DIR / "vendor" / "pdfjs" / pdfjs_file, "application/javascript; charset=utf-8")
                 return
             if path.startswith("/i18n/") and path.endswith(".json"):
                 lang_file = Path(path).name
@@ -2221,6 +2310,33 @@ class FiveQRequestHandler(BaseHTTPRequestHandler):
                 suffix = Path(file_name).suffix or ".png"
                 copy_image_bytes_to_os_clipboard(img_bytes, suffix=suffix)
                 self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+
+            if path == "/api/open-file":
+                thought_id = body.get("thoughtId") or ""
+                file_id = body.get("fileId") or ""
+                draft_id = body.get("draftId") or ""
+                attachment_id = body.get("attachmentId") or ""
+                file_name = body.get("fileName") or "attachment"
+
+                if draft_id and attachment_id:
+                    res = DRAFT_STORE.read_attachment_bytes(draft_id, attachment_id)
+                    if not res:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Draft attachment not found"})
+                        return
+                    raw_bytes, _, stored_name = res
+                    dest = open_file_in_os(raw_bytes, stored_name or file_name, unique_prefix=f"{draft_id}_{attachment_id}")
+                elif thought_id and file_id:
+                    raw_bytes, _ = thebrain_request(
+                        "GET",
+                        f"/api/v2/quick-thoughts/{urllib.parse.quote(thought_id)}/files/{urllib.parse.quote(file_id)}",
+                        timeout=30.0,
+                    )
+                    dest = open_file_in_os(raw_bytes, file_name, unique_prefix=file_id)
+                else:
+                    raise ValueError("Missing thoughtId/fileId or draftId/attachmentId")
+
+                self._send_json(HTTPStatus.OK, {"ok": True, "path": dest})
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})

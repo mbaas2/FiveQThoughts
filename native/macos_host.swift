@@ -70,7 +70,8 @@ func createAppIcon() -> NSImage {
 }
 
 // MARK: - Application Delegate
-class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+    private let pinPrefix = "📌 "
     var window: NSWindow!
     var webView: WKWebView!
     var editorWindows: [NSWindow] = []
@@ -306,7 +307,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelega
             }
         } else if let win = webView.window, win !== window {
             if let pageTitle = webView.title, !pageTitle.isEmpty {
-                win.title = pageTitle
+                win.title = formatPinnedTitle(pageTitle, isPinned: win.level == .floating)
             }
         }
     }
@@ -334,6 +335,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelega
     private func isAppUrl(_ url: URL) -> Bool {
         guard let base = URL(string: targetUrl) else { return false }
         return url.scheme == base.scheme && url.host == base.host && url.port == base.port
+    }
+
+    private func isAppFileUrl(_ url: URL) -> Bool {
+        let p = url.path
+        return p.hasPrefix("/api/proxy/") || (p.hasPrefix("/api/drafts/") && p.contains("/files/"))
     }
 
     private func createEditorWindow(configuration: WKWebViewConfiguration?, initialUrl: URL?) -> WKWebView {
@@ -384,7 +390,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelega
         return editorWebView
     }
 
-    // Open local editor URLs in independent native windows; external links in default system browser
+    // Open local editor URLs in independent native windows; file URLs & external links in default system browser
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -394,11 +400,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelega
         guard navigationAction.targetFrame == nil, let url = navigationAction.request.url else {
             return nil
         }
-        if isAppUrl(url) {
+        if isAppUrl(url) && !isAppFileUrl(url) {
             return createEditorWindow(configuration: configuration, initialUrl: nil)
         }
         NSWorkspace.shared.open(url)
         return nil
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if let url = navigationAction.request.url,
+           isAppUrl(url),
+           isAppFileUrl(url),
+           let query = url.query,
+           query.contains("download=1") {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
     }
 
     func webViewDidClose(_ webView: WKWebView) {
@@ -445,6 +468,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelega
         let windowMenu = NSMenu(title: "Fenster")
         windowMenuItem.submenu = windowMenu
         windowMenu.addItem(withTitle: "Neue Notiz", action: #selector(openNewNoteAction), keyEquivalent: "n")
+        windowMenu.addItem(NSMenuItem.separator())
+        let alwaysOnTopItem = NSMenuItem(
+            title: "Immer im Vordergrund",
+            action: #selector(toggleAlwaysOnTopAction(_:)),
+            keyEquivalent: "t"
+        )
+        alwaysOnTopItem.keyEquivalentModifierMask = [.command, .shift]
+        alwaysOnTopItem.target = self
+        windowMenu.addItem(alwaysOnTopItem)
         windowMenu.addItem(NSMenuItem.separator())
         windowMenu.addItem(withTitle: "Neu laden", action: #selector(reloadWebView), keyEquivalent: "r")
         windowMenu.addItem(withTitle: "Fenster schließen (Hintergrund)", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -585,9 +617,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelega
 
         let toggleDisp = formatMacHotkey(currentHotkeyToggle)
         let newNoteDisp = formatMacHotkey(currentHotkeyNewNote)
-        window?.title = toggleDisp.isEmpty
+        let baseTitle = toggleDisp.isEmpty
             ? "FiveQThoughts — TheBrain Quick Thoughts"
             : "FiveQThoughts — TheBrain Quick Thoughts (\(toggleDisp))"
+        if let win = window {
+            win.title = formatPinnedTitle(baseTitle, isPinned: win.level == .floating)
+        }
         statusItem?.button?.toolTip = toggleDisp.isEmpty ? "FiveQThoughts" : "FiveQThoughts (\(toggleDisp))"
         statusToggleItem?.title = toggleDisp.isEmpty
             ? "FiveQThoughts anzeigen/verbergen"
@@ -595,6 +630,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelega
         statusNewNoteItem?.title = newNoteDisp.isEmpty
             ? "＋ Neue Notiz"
             : "＋ Neue Notiz (\(newNoteDisp))"
+    }
+
+    private func formatPinnedTitle(_ title: String, isPinned: Bool) -> String {
+        let clean = title.hasPrefix(pinPrefix) ? String(title.dropFirst(pinPrefix.count)) : title
+        return isPinned ? pinPrefix + clean : clean
+    }
+
+    @objc func toggleAlwaysOnTopAction(_ sender: Any?) {
+        guard let targetWin = NSApp.keyWindow ?? window else { return }
+        let willPin = targetWin.level != .floating
+        targetWin.level = willPin ? .floating : .normal
+        targetWin.title = formatPinnedTitle(targetWin.title, isPinned: willPin)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleAlwaysOnTopAction(_:)) {
+            let targetWin = NSApp.keyWindow ?? window
+            menuItem.state = (targetWin?.level == .floating) ? .on : .off
+            return targetWin != nil
+        }
+        return true
     }
 
     @objc func openNewNoteAction() {

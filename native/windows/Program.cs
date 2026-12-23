@@ -32,6 +32,14 @@ namespace FiveQThoughtsHost
     internal static class Native
     {
         public const int WM_HOTKEY = 0x0312;
+        public const int WM_SYSCOMMAND = 0x0112;
+        public const uint SYSMENU_TOPMOST_ID = 0x1000;
+        public const uint MF_STRING = 0x0000;
+        public const uint MF_BYCOMMAND = 0x0000;
+        public const uint MF_CHECKED = 0x0008;
+        public const uint MF_UNCHECKED = 0x0000;
+        public const uint MF_BYPOSITION = 0x0400;
+        public const uint MF_SEPARATOR = 0x0800;
         public const uint MOD_ALT = 0x0001;
         public const uint MOD_CONTROL = 0x0002;
         public const uint MOD_SHIFT = 0x0004;
@@ -64,6 +72,57 @@ namespace FiveQThoughtsHost
 
         [DllImport("dwmapi.dll")]
         public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetSystemMenu(IntPtr hWnd, bool bRevert);
+
+        [DllImport("user32.dll")]
+        public static extern int GetMenuItemCount(IntPtr hMenu);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool InsertMenu(IntPtr hMenu, uint uPosition, uint uFlags, UIntPtr uIDNewItem, string lpNewItem);
+
+        [DllImport("user32.dll")]
+        public static extern uint CheckMenuItem(IntPtr hMenu, uint uIDCheckItem, uint uCheck);
+
+        public static void AddTopMostSystemMenuItem(IntPtr hWnd, bool isChecked)
+        {
+            try
+            {
+                IntPtr hMenu = GetSystemMenu(hWnd, false);
+                if (hMenu == IntPtr.Zero) return;
+                int count = GetMenuItemCount(hMenu);
+                uint insertPos = count >= 2 ? (uint)(count - 2) : (uint)Math.Max(0, count);
+                InsertMenu(hMenu, insertPos, MF_BYPOSITION | MF_SEPARATOR, UIntPtr.Zero, null);
+                InsertMenu(hMenu, insertPos + 1,
+                    MF_BYPOSITION | MF_STRING | (isChecked ? MF_CHECKED : MF_UNCHECKED),
+                    new UIntPtr(SYSMENU_TOPMOST_ID),
+                    L.T("Immer im Vordergrund\tCtrl+Shift+T", "Always on top\tCtrl+Shift+T"));
+            }
+            catch { }
+        }
+
+        public static void UpdateTopMostSystemMenuItem(IntPtr hWnd, bool isChecked)
+        {
+            try
+            {
+                IntPtr hMenu = GetSystemMenu(hWnd, false);
+                if (hMenu == IntPtr.Zero) return;
+                CheckMenuItem(hMenu, SYSMENU_TOPMOST_ID, MF_BYCOMMAND | (isChecked ? MF_CHECKED : MF_UNCHECKED));
+            }
+            catch { }
+        }
+
+        public const string PinPrefix = "\U0001F4CC ";
+
+        public static string FormatPinnedTitle(string title, bool isPinned)
+        {
+            if (string.IsNullOrEmpty(title)) return isPinned ? PinPrefix.TrimEnd() : "";
+            string clean = title.StartsWith(PinPrefix, StringComparison.Ordinal)
+                ? title.Substring(PinPrefix.Length)
+                : title;
+            return isPinned ? PinPrefix + clean : clean;
+        }
 
         // --- Job object: backend process dies together with the host, even on crash ---
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
@@ -214,6 +273,7 @@ namespace FiveQThoughtsHost
         {
             base.OnHandleCreated(e);
             ApplyTitleBarTheme();
+            Native.AddTopMostSystemMenuItem(Handle, TopMost);
             ApplyHotkeys(currentHotkeyToggle, currentHotkeyNewNote);
             BeginInvoke(new Action(async () => await InitializeAsync()));
         }
@@ -252,8 +312,20 @@ namespace FiveQThoughtsHost
             webView.CoreWebView2.Navigate(targetUrl);
         }
 
+        private void ToggleTopMost()
+        {
+            TopMost = !TopMost;
+            Native.UpdateTopMostSystemMenuItem(Handle, TopMost);
+            Text = Native.FormatPinnedTitle(Text, TopMost);
+        }
+
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == Native.WM_SYSCOMMAND && (m.WParam.ToInt64() & 0xFFF0) == Native.SYSMENU_TOPMOST_ID)
+            {
+                ToggleTopMost();
+                return;
+            }
             if (m.Msg == Native.WM_HOTKEY)
             {
                 int id = m.WParam.ToInt32();
@@ -309,6 +381,16 @@ namespace FiveQThoughtsHost
             base.OnFormClosing(e);
         }
 
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.Shift | Keys.T))
+            {
+                ToggleTopMost();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
             // Ctrl+W hides the window (analog to ⌘W)
@@ -358,10 +440,10 @@ namespace FiveQThoughtsHost
             core.Settings.IsZoomControlEnabled = true;
             core.Settings.AreBrowserAcceleratorKeysEnabled = true;
 
-            // target="_blank" / window.open → independent native window for local app URLs, else system browser
+            // target="_blank" / window.open → independent native window for local editor URLs, else system browser
             core.NewWindowRequested += async (s, e) =>
             {
-                if (IsAppUrl(e.Uri) && webViewEnv != null)
+                if (IsAppUrl(e.Uri) && !IsAppFileUrl(e.Uri) && webViewEnv != null)
                 {
                     var deferral = e.GetDeferral();
                     try
@@ -445,6 +527,20 @@ namespace FiveQThoughtsHost
                 var a = new Uri(uri);
                 var b = new Uri(targetUrl);
                 return a.Scheme == b.Scheme && a.Host == b.Host && a.Port == b.Port;
+            }
+            catch { return false; }
+        }
+
+        internal bool IsAppFileUrl(string uri)
+        {
+            if (string.IsNullOrEmpty(uri)) return false;
+            try
+            {
+                var u = new Uri(uri);
+                string p = u.AbsolutePath ?? "";
+                return p.StartsWith("/api/proxy/", StringComparison.OrdinalIgnoreCase) ||
+                       (p.StartsWith("/api/drafts/", StringComparison.OrdinalIgnoreCase) &&
+                        p.IndexOf("/files/", StringComparison.OrdinalIgnoreCase) >= 0);
             }
             catch { return false; }
         }
@@ -898,9 +994,10 @@ namespace FiveQThoughtsHost
 
             string toggleDisp = FormatHotkeyDisplay(currentHotkeyToggle);
             string newNoteDisp = FormatHotkeyDisplay(currentHotkeyNewNote);
-            Text = string.IsNullOrEmpty(toggleDisp)
+            string baseTitle = string.IsNullOrEmpty(toggleDisp)
                 ? "FiveQThoughts — TheBrain Quick Thoughts"
                 : $"FiveQThoughts — TheBrain Quick Thoughts ({toggleDisp})";
+            Text = Native.FormatPinnedTitle(baseTitle, TopMost);
             if (trayIcon != null)
             {
                 string tip = string.IsNullOrEmpty(toggleDisp) ? "FiveQThoughts" : $"FiveQThoughts ({toggleDisp})";
@@ -1059,6 +1156,24 @@ namespace FiveQThoughtsHost
                 Native.DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
             }
             catch { }
+            Native.AddTopMostSystemMenuItem(Handle, TopMost);
+        }
+
+        private void ToggleTopMost()
+        {
+            TopMost = !TopMost;
+            Native.UpdateTopMostSystemMenuItem(Handle, TopMost);
+            Text = Native.FormatPinnedTitle(Text, TopMost);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Native.WM_SYSCOMMAND && (m.WParam.ToInt64() & 0xFFF0) == Native.SYSMENU_TOPMOST_ID)
+            {
+                ToggleTopMost();
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         public async Task InitializeForPopupAsync(CoreWebView2Environment env)
@@ -1096,7 +1211,7 @@ namespace FiveQThoughtsHost
             core.DocumentTitleChanged += (s, e) =>
             {
                 if (!string.IsNullOrWhiteSpace(core.DocumentTitle))
-                    Text = core.DocumentTitle;
+                    Text = Native.FormatPinnedTitle(core.DocumentTitle, TopMost);
             };
 
             core.NewWindowRequested += (s, e) =>
@@ -1129,6 +1244,16 @@ namespace FiveQThoughtsHost
                 }
                 catch { }
             };
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.Shift | Keys.T))
+            {
+                ToggleTopMost();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)

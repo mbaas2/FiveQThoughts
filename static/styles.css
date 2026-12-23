@@ -1058,8 +1058,142 @@ body {
 /* Non-image files */
 .other-files {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pdf-card {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--image-card-bg);
+  border: 1px solid var(--border);
+}
+
+.pdf-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 6px;
+  padding: 5px 8px;
+  background: var(--image-header-bg);
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+}
+
+.pdf-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pdf-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  flex-shrink: 0;
+}
+
+[data-theme="light"] .pdf-badge {
+  background: rgba(220, 38, 38, 0.1);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.25);
+}
+
+.pdf-preview-wrap {
+  position: relative;
+  width: 100%;
+  height: 190px;
+  background: var(--image-card-bg);
+  overflow: hidden;
+  cursor: zoom-in;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.pdf-preview-canvas,
+.pdf-preview-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+  background: #ffffff;
+}
+
+.pdf-preview-loading {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.pdf-preview-loading-icon {
+  font-size: 28px;
+  line-height: 1;
+}
+
+.pdf-preview-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 8px;
+  background: linear-gradient(to top, rgba(15, 23, 42, 0.16), transparent 40%);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.pdf-preview-wrap:hover .pdf-preview-overlay {
+  opacity: 1;
+}
+
+.pdf-preview-hint {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #f8fafc;
+}
+
+.file-chip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.file-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.file-chip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .file-chip {
@@ -1282,6 +1416,25 @@ body {
   display: block;
 }
 
+.editor-att-file-preview {
+  width: 100%;
+  height: 85px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.editor-att-file-preview .editor-att-file-glyph {
+  font-size: 24px;
+  line-height: 1;
+}
+
 .editor-att-meta {
   display: flex;
   align-items: center;
@@ -1399,6 +1552,45 @@ body {
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+.lightbox-pdf-wrap {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 4px;
+}
+
+.lightbox-pdf-page-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.lightbox-pdf-page {
+  display: block;
+  max-width: 100%;
+  height: auto !important;
+  background: #ffffff;
+  border-radius: 3px;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.28);
+}
+
+.lightbox-pdf-page-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.lightbox-pdf-status {
+  margin: auto;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 /* Resize grip (bottom right) – the dialog is centered, so it is dragged with 2x delta */
@@ -2407,6 +2599,24 @@ body.editor-standalone #editorModal .modal-footer {
 
 .transfer-sub-input {
   margin-top: 6px;
+}
+
+.brain-transfer-icon {
+  display: inline-block;
+  width: auto;
+  height: 15px;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+#transferModalTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#transferModalTitle .brain-transfer-icon {
+  height: 18px;
 }
 
 .transfer-tags-list {
